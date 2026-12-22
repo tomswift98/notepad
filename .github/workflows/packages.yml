@@ -38,7 +38,7 @@ jobs:
         run: |
           apt-get update
           apt-get install -y --no-install-recommends binutils ca-certificates cups-client dpkg-dev \
-            fonts-liberation libpangocairo-1.0-0 libpython3.11 python3-tk python3-venv xauth xvfb
+            fonts-liberation libpangocairo-1.0-0 libpython3.11 libxcursor1 python3-tk python3-venv xauth xvfb
           python3 -m venv /tmp/venv
           /tmp/venv/bin/pip install "$PYINSTALLER" "$TKDND"
       - name: Choose the version
