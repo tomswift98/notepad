@@ -1,0 +1,26 @@
+name: Tests
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Run the tests on a virtual screen
+        if: runner.os == 'Linux'
+        run: xvfb-run -a python -m unittest discover -v tests
+      - name: Run the tests
+        if: runner.os != 'Linux'
+        run: python -m unittest discover -v tests

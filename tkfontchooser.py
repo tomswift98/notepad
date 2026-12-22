@@ -12,6 +12,9 @@ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
 GNU General Public License for more details.
 You should have received a copy of the GNU General Public License
 along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
+Modified by tomswift98 in December 2026: start without a system language set,
+stop using locale.getdefaultlocale, and fix invalid escape sequences.
 """
 
 try:
@@ -23,7 +26,7 @@ except ImportError:
     from ttk import Checkbutton, Frame, Label, Button, Scrollbar, Style, Entry
     from tkFont import families, Font
 
-from locale import getdefaultlocale
+from locale import getlocale
 
 __version__ = "2.0.2"
 
@@ -39,7 +42,7 @@ RU = {"Cancel": "Отмена", "Bold": "Полужирный", "Italic": "Ку�
 LANGUAGES = {"fr": FR, "en": EN, "it": IT, "ru": RU}
 
 try:
-    lang_code = getdefaultlocale()[0][:2]
+    lang_code = (getlocale()[0] or "en")[:2]
     if lang_code in LANGUAGES:
         TR = LANGUAGES[lang_code]
     else:
@@ -96,7 +99,7 @@ class FontChooser(Toplevel):
         self.fonts.append("TkDefaultFont")
         self.fonts.sort()
         for i in range(len(self.fonts)):
-            self.fonts[i] = self.fonts[i].replace(" ", "\ ")
+            self.fonts[i] = self.fonts[i].replace(" ", "\\ ")
         max_length = int(2.5 * max([len(font) for font in self.fonts])) // 3
         self.sizes = ["%i" % i for i in (list(range(6, 17)) + list(range(18, 32, 2)))]
         # --- font default
@@ -105,7 +108,7 @@ class FontChooser(Toplevel):
         font_dict["underline"] = font_dict.get("underline", False)
         font_dict["overstrike"] = font_dict.get("overstrike", False)
         font_dict["family"] = font_dict.get("family",
-                                            self.fonts[0].replace('\ ', ' '))
+                                            self.fonts[0].replace('\\ ', ' '))
         font_dict["size"] = font_dict.get("size", 10)
 
         # --- creation of the widgets
@@ -172,7 +175,7 @@ class FontChooser(Toplevel):
         self.entry_size.insert(0, font_dict["size"])
 
         try:
-            i = self.fonts.index(self.entry_family.get().replace(" ", "\ "))
+            i = self.fonts.index(self.entry_family.get().replace(" ", "\\ "))
         except ValueError:
             # unknown font
             i = 0
@@ -350,7 +353,7 @@ class FontChooser(Toplevel):
     def change_font_family(self, event=None):
         """Update font preview family."""
         family = self.entry_family.get()
-        if family.replace(" ", "\ ") in self.fonts:
+        if family.replace(" ", "\\ ") in self.fonts:
             self.preview_font.configure(family=family)
 
     def change_font_size(self, event=None):
@@ -402,7 +405,7 @@ class FontChooser(Toplevel):
             return True
         else:
             txt = txt[:int(pos)] + modif + txt[int(pos):]
-            ch = txt.replace(" ", "\ ")
+            ch = txt.replace(" ", "\\ ")
             l = [i for i in self.fonts if i[:len(ch)] == ch]
             if l:
                 i = self.fonts.index(l[0])
@@ -412,7 +415,7 @@ class FontChooser(Toplevel):
                 fin = self.list_family.nearest(self.list_family.winfo_height())
                 index = self.entry_family.index("insert")
                 self.entry_family.delete(0, "end")
-                self.entry_family.insert(0, l[0].replace("\ ", " "))
+                self.entry_family.insert(0, l[0].replace("\\ ", " "))
                 self.entry_family.selection_range(index + 1, "end")
                 self.entry_family.icursor(index + 1)
                 if V != "forced":
@@ -515,14 +518,14 @@ if __name__ == "__main__":
         font = askfont(root, title="Choose a font")
         if font:
             # spaces in the family name need to be escaped
-            font['family'] = font['family'].replace(' ', '\ ')
+            font['family'] = font['family'].replace(' ', '\\ ')
             font_str = "%(family)s %(size)i %(weight)s %(slant)s" % font
             if font['underline']:
                 font_str += ' underline'
             if font['overstrike']:
                 font_str += ' overstrike'
             label.configure(font=font_str,
-                            text='Chosen font: ' + font_str.replace('\ ', ' '))
+                            text='Chosen font: ' + font_str.replace('\\ ', ' '))
 
     Button(root, text='Font Chooser',
            command=callback).pack(padx=10, pady=(4, 10))

@@ -1,7 +1,20 @@
-import logging as log
+# Font dialog in the style of Microsoft Notepad.
+# Copyright 2019 tomswift98
+#
+# Modified version of tkFontChooser (see tkfontchooser.py),
+# Copyright 2016-2017 Juliette Monsel. Changed since November 2019 to match
+# the layout and behavior of Notepad's own Font dialog.
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version. It comes with no warranty.
+# See LICENSE-GPL-3.0 for the full text.
+
+import os
 import webbrowser
 from tkinter import Label as Lbl
-from tkinter import Toplevel, Listbox, StringVar, BooleanVar, LabelFrame, TclError, TRUE, FALSE
+from tkinter import Toplevel, Listbox, StringVar, LabelFrame, messagebox
 from tkinter.font import families, Font
 from tkinter.ttk import Frame, Label, Button, Scrollbar, Style, Entry, Combobox
 
@@ -14,10 +27,10 @@ class FontChooser(tkfontchooser.FontChooser):
         Toplevel.__init__(self, master, **kwargs)
         self.title(title)
 
-        try:
-            self.wm_iconbitmap('transparent.ico')
-        except TclError:
-            pass
+        self.transient(self.master)
+
+        if os.name == 'nt':
+            self.wm_iconbitmap(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'transparent.ico'))
 
         self.resizable(False, False)
         self.protocol('WM_DELETE_WINDOW', self.quit)
@@ -55,8 +68,6 @@ class FontChooser(tkfontchooser.FontChooser):
         self.font_family = StringVar(self, ' '.join(self.fonts))
         self.font_size = StringVar(self, ' '.join(self.sizes))
         self.format_type = StringVar(self, self.formats)
-        self.var_bold = BooleanVar(self, font_dict['weight'] == 'bold')
-        self.var_italic = BooleanVar(self, font_dict['slant'] == 'italic')
 
         # ------ Size and family
         self.var_size = StringVar(self)
@@ -67,7 +78,8 @@ class FontChooser(tkfontchooser.FontChooser):
                                 textvariable=self.var_size,
                                 validatecommand=(self._validate_size, '%d', '%P', '%V'))
 
-        self.entry_format = Entry(self)
+        self.var_format = StringVar(self)
+        self.entry_format = Entry(self, textvariable=self.var_format, state='readonly')
 
         self.list_family = Listbox(self, selectmode='browse',
                                    listvariable=self.font_family,
@@ -118,9 +130,9 @@ class FontChooser(tkfontchooser.FontChooser):
         self.entry_family.insert(0, font_dict['family'])
         self.entry_family.selection_clear()
         self.entry_family.icursor('end')
-        self.entry_format.insert(0, self.formats[1])
-        self.entry_format.selection_clear()
-        self.entry_format.icursor('end')
+        i = 2 * (font_dict['weight'] == 'bold') + (font_dict['slant'] == 'italic')
+        self.var_format.set(self.formats[i])
+        self.list_format.selection_set(i)
         self.entry_size.insert(0, font_dict['size'])
 
         try:
@@ -181,9 +193,8 @@ class FontChooser(tkfontchooser.FontChooser):
         self.list_format.bind('<<ListboxSelect>>', self.update_entry_format)
         self.list_size.bind('<<ListboxSelect>>', self.update_entry_size, add=True)
         self.list_family.bind('<KeyPress>', self.keypress)
-        self.entry_family.bind('<Return>', self.change_font_family)
         self.entry_family.bind('<Tab>', self.tab)
-        self.entry_size.bind('<Return>', self.change_font_size)
+        self.var_size.trace_add('write', self.change_font_size)
         self.more_fonts_label.bind('<Button-1>', search_fonts)
 
         self.entry_family.bind('<Down>', self.down_family)
@@ -191,36 +202,75 @@ class FontChooser(tkfontchooser.FontChooser):
         self.entry_family.bind('<Up>', self.up_family)
         self.entry_size.bind('<Up>', self.up_size)
         self.bind_class('TEntry', '<Control-a>', self.select_all)
+        self.bind('<Return>', self.on_enter)
+        self.bind('<KP_Enter>', self.on_enter)
+        self.bind('<Escape>', lambda _: self.quit())
 
         self.wait_visibility(self)
         self.grab_set()
         self.entry_family.focus_set()
         self.lift()
 
-    def update_entry_format(self, _):
-        style = self.list_format.get(self.list_format.curselection()[0])
-        self.entry_format.delete(0, 'end')
-        self.entry_format.insert(0, style)
-        self.entry_format.selection_clear()
-        self.entry_format.icursor('end')
-
-        if style == self.formats[0]:
-            self.var_italic = FALSE
-            self.var_bold = FALSE
-        elif style == self.formats[1]:
-            self.var_italic = TRUE
-            self.var_bold = FALSE
-        elif style == self.formats[2]:
-            self.var_italic = FALSE
-            self.var_bold = TRUE
-        elif style == self.formats[3]:
-            self.var_italic = TRUE
-            self.var_bold = TRUE
+    def on_enter(self, _):
+        focused = self.focus_get()
+        if isinstance(focused, Button):
+            focused.invoke()
         else:
-            log.error('invalid style')
+            self.ok()
 
-        self.preview_font.configure(weight=['normal', 'bold'][self.var_bold],
-                                    slant=['roman', 'italic'][self.var_italic])
+    def update_entry_format(self, _):
+        selection = self.list_format.curselection()
+        if selection:
+            i = selection[0]
+            self.var_format.set(self.formats[i])
+            self.preview_font.configure(weight=['normal', 'bold'][i // 2], slant=['roman', 'italic'][i % 2])
+
+    def change_font_size(self, *_):
+        """Show the typed size in the sample, as soon as it is a usable one."""
+        size = self.var_size.get()
+        if size.isdigit() and int(size) > 0:
+            self.preview_font.configure(size=int(size))
+
+    # The arrow keys move through the lists from the entry above them, and stop at either end
+
+    def up_family(self, _):
+        self.move(self.list_family, -1)
+
+    def down_family(self, _):
+        self.move(self.list_family, 1)
+
+    def up_size(self, _):
+        self.move(self.list_size, -1)
+
+    def down_size(self, _):
+        self.move(self.list_size, 1)
+
+    @staticmethod
+    def move(listbox, step):
+        selection = listbox.curselection()
+        i = selection[0] + step if selection else 0
+        i = min(max(i, 0), listbox.size() - 1)
+        listbox.selection_clear(0, 'end')
+        listbox.selection_set(i)
+        listbox.see(i)
+        listbox.event_generate('<<ListboxSelect>>')
+
+    def ok(self):
+        """Use what the entries say, or explain what is wrong with them."""
+        size = self.var_size.get()
+        if not size.isdigit() or int(size) == 0:
+            messagebox.showinfo('Font', 'Size must be a number.', parent=self)
+            self.entry_size.focus_set()
+            return
+        if self.entry_family.get().replace(' ', '\\ ') not in self.fonts:
+            messagebox.showinfo('Font', 'There is no font with that name.', parent=self)
+            self.entry_family.focus_set()
+            return
+        self.change_font_family()
+        self.change_font_size()
+        # what was chosen, and not actual(), which is what this screen could make of it
+        self.res = self.preview_font.configure()
+        self.quit()
 
 
 def search_fonts(*_):
