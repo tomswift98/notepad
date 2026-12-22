@@ -5,14 +5,23 @@ Python clone of Microsoft's classic text editor.
 
 This project aims to replicate the basic text editor that has shipped with the Microsoft Windows operating system since 1985. No specific version of the program is being targeted. The goal is to include the "greatest hits" of Notepad's features, and provide a versatile cross-platform editor with a familiar user interface.    
 
-## Requirements
- - Python 3
- - Tkinter
+## Download
+Get the latest version from the [Releases page](https://github.com/tomswift98/notepad/releases).
 
-## Usage
-Start notepad using: 
+| System | File | Install |
+| --- | --- | --- |
+| Debian, Ubuntu, Mint, MX Linux | `python-notepad_*_all.deb` | `sudo apt install ./python-notepad_*_all.deb` |
+| Other Linux | `Notepad-*-linux-x86_64.tar.gz` | Extract and run `notepad` |
+| Windows | `Notepad-*-windows.zip` | Extract and run `notepad.exe` |
+| Mac | `Notepad-*-mac.zip` | Extract and move `Notepad` to Applications |
+
+The programs are not signed. Windows may ask for confirmation: choose More info, then Run anyway. A Mac blocks it the first time: open System Settings, Privacy & Security, then choose Open Anyway.
+
+## Running from source
+Requires Python 3 and Tkinter.
 ```bash
 python notepad.py
+python notepad.py file.txt
 ``` 
 
 ## Contributing
@@ -22,10 +31,21 @@ Pull requests are welcome to fix issues, or to add new features.
 
 New features are welcome if they are present in a version of Microsoft Notepad, and are implemented in the same way. 
 
+## Releasing
+Push a tag, and GitHub builds the programs and publishes them if the tests pass.
+```bash
+git tag v1.0
+git push origin v1.0
+```
+
 ## Files
 [notepad.py](notepad.py) - Main program, execute this to start
 
 [printing.py](printing.py) - Page layout and printing on Linux, Mac and Windows
+
+[settings.py](settings.py) - Remembers settings between sessions
+
+[textfile.py](textfile.py) - Encodings and line endings
 
 [tkfontchooser.py](tkfontchooser.py) - Copy of j4321's [tkfontchooser](www.github.com/j4321/tkfontchooser/), made 4/11/2019, with small fixes since
 
@@ -33,9 +53,11 @@ New features are welcome if they are present in a version of Microsoft Notepad, 
 
 [notepad.ico](notepad.ico) - Primary icon file on Windows
 
-[notepad-icon.png](notepad-icon.png) - Primary icon file on Linux and Mac
+[notepad-icon.png](notepad-icon.png), [notepad-icon-48.png](notepad-icon-48.png) - Primary icon files on Linux and Mac
 
 [transparent.ico](transparent.ico) - Transparent icon file used for popups
+
+[packaging](packaging) - Builds the programs for each system
 
 [test.txt](test.txt) - Some text used to test file open/save/save as features
 
@@ -50,6 +72,6 @@ New features are welcome if they are present in a version of Microsoft Notepad, 
 | Files | License |
 | --- | --- |
 | [tkfontchooser.py](tkfontchooser.py), [fontpicker.py](fontpicker.py) | [GPL v3](LICENSE-GPL-3.0) or later |
-| [notepad.py](notepad.py), [printing.py](printing.py) and [tests](tests) | [GLWT](LICENSE), or GPL v3 or later. Your choice. |
+| [notepad.py](notepad.py), [printing.py](printing.py), [settings.py](settings.py), [textfile.py](textfile.py) and [tests](tests) | [GLWT](LICENSE), or GPL v3 or later. |
 
-The Font dialog is based on j4321's GPL code and the editor imports it, so the complete program is distributed under GPL v3 or later. If you only want the editor code, without the Font dialog, take it under GLWT and good luck with that.
+The Font dialog is based on j4321's GPL code and the editor imports it, so the complete program is distributed under GPL v3 or later. If you only want the editor code, without the Font dialog, take it under GLWT.

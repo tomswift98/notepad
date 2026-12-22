@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Notepad
+GenericName=Text Editor
+Comment=Create and edit text files
+Exec=python-notepad %f
+Icon=python-notepad
+Terminal=false
+Categories=Utility;TextEditor;
+MimeType=text/plain;
+StartupWMClass=Notepad

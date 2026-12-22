@@ -1,0 +1,2 @@
+# scripts have to keep these when checked out on Windows
+*.sh text eol=lf

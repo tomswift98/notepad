@@ -1,0 +1,138 @@
+# Builds the programs for Linux, Windows and Mac.
+#
+# To publish a version, push a tag: git tag v1.0 && git push origin v1.0
+# The programs then appear on the Releases page, if the tests pass.
+# For a pull request, they are at the bottom of the page of the run, under Artifacts.
+name: Packages
+
+on:
+  push:
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  PYINSTALLER: pyinstaller==6.22.3
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  test:
+    if: startsWith(github.ref, 'refs/tags/')
+    uses: ./.github/workflows/tests.yml
+
+  linux:
+    runs-on: ubuntu-latest
+    # an older system, because the program needs one at least as new as where it was built
+    container: debian:12
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install the tools
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends binutils ca-certificates cups-client dpkg-dev \
+            fonts-liberation libpangocairo-1.0-0 libpython3.11 python3-tk python3-venv xauth xvfb
+          python3 -m venv /tmp/venv
+          /tmp/venv/bin/pip install "$PYINSTALLER"
+      - name: Choose the version
+        run: packaging/version.sh >> "$GITHUB_ENV"
+      - name: Build
+        run: |
+          /tmp/venv/bin/pyinstaller --noconfirm packaging/notepad.spec
+          packaging/build_deb.sh "$VERSION"
+      - name: Check the program
+        run: xvfb-run -a dist/notepad --self-test
+      - name: Check the package
+        run: |
+          apt-get install -y ./dist/*.deb
+          xvfb-run -a timeout 10 python-notepad || [ $? -eq 124 ]
+      - name: Pack
+        run: |
+          mkdir upload
+          cp dist/*.deb upload
+          tar -czf "upload/Notepad-$VERSION-linux-x86_64.tar.gz" -C dist notepad -C .. LICENSE LICENSE-GPL-3.0
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux
+          path: upload
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - name: Choose the version
+        run: packaging/version.sh >> "$GITHUB_ENV"
+      - name: Build
+        run: |
+          python -m pip install "$PYINSTALLER"
+          python -m PyInstaller --noconfirm packaging/notepad.spec
+      - name: Check the program
+        shell: pwsh
+        run: |
+          $program = Start-Process dist\notepad.exe -ArgumentList '--self-test' -Wait -PassThru
+          exit $program.ExitCode
+      - name: Pack
+        run: |
+          mkdir upload
+          cp LICENSE LICENSE-GPL-3.0 dist
+          cd dist
+          7z a "../upload/Notepad-$VERSION-windows.zip" notepad.exe LICENSE LICENSE-GPL-3.0
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows
+          path: upload
+
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - name: Choose the version
+        run: packaging/version.sh >> "$GITHUB_ENV"
+      - name: Build
+        env:
+          MAC_ARCH: universal2  # for both Apple and Intel processors
+        run: |
+          python -m pip install "$PYINSTALLER" pillow
+          python -m PyInstaller --noconfirm packaging/notepad.spec
+          lipo -archs dist/Notepad.app/Contents/MacOS/Notepad
+      - name: Check the program
+        run: dist/Notepad.app/Contents/MacOS/Notepad --self-test
+      - name: Pack
+        run: |
+          mkdir upload
+          ditto -c -k --keepParent dist/Notepad.app "upload/Notepad-$VERSION-mac.zip"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mac
+          path: upload
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: [test, linux, windows, mac]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: files
+          merge-multiple: true
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release create "$GITHUB_REF_NAME" files/* --verify-tag --title "Notepad ${GITHUB_REF_NAME#v}" --generate-notes

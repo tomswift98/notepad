@@ -6,6 +6,8 @@
 
 import logging as log
 import os
+import re
+import sys
 import hashlib
 import locale
 import webbrowser
@@ -18,6 +20,8 @@ from tkinter.filedialog import askopenfilename
 from tkinter.filedialog import asksaveasfilename
 import fontpicker
 import printing
+import settings
+import textfile
 
 FOLDER = os.path.dirname(os.path.abspath(__file__))
 
@@ -44,13 +48,16 @@ class Interface(Frame):
 
         self.page_setup = printing.PageSetup(system_language())
 
+        self.load_settings()
+
         # init methods
         self.__init_main_window()
         self.__build_status_bar()
         self.__build_menu_bar()
         self.__bind_shortcuts()
         self.toggle_word_wrap()
-        self.context_menu = Menu(self.master, tearoff=0)
+        self.restore_window()
+        self.__build_context_menu()
 
         self.mark_saved()
 
@@ -68,8 +75,9 @@ class Interface(Frame):
                 self.master.wm_iconbitmap(os.path.join(FOLDER, 'notepad.ico'))
             else:
                 # .ico files only work on Windows
-                self.icon = PhotoImage(master=self.master, file=os.path.join(FOLDER, 'notepad-icon.png'))
-                self.master.wm_iconphoto(True, self.icon)
+                self.icons = [PhotoImage(master=self.master, file=os.path.join(FOLDER, name))
+                              for name in ('notepad-icon.png', 'notepad-icon-48.png')]
+                self.master.wm_iconphoto(True, *self.icons)
         except TclError as error:
             log.error('unable to set the window icon: %s', error)
 
@@ -80,6 +88,7 @@ class Interface(Frame):
         self.master.protocol('WM_DELETE_WINDOW', self.quit_application)
         if self.is_mac:
             self.master.createcommand('::tk::mac::Quit', self.quit_application)
+            self.master.createcommand('::tk::mac::OpenDocument', open_documents)  # from Finder
 
         # To make the text area auto resizable
         self.master.grid_rowconfigure(0, weight=1)
@@ -161,13 +170,13 @@ class Interface(Frame):
         self.edit_menu.add_command(label='Time/Date', underline=5, accelerator='F5', command=self.time_date)
 
         # Format Menu
-        self.menu_bar.add_cascade(label='Format', underline=0, menu=self.format_menu)
+        self.menu_bar.add_cascade(label='Format', underline=1, menu=self.format_menu)
         self.format_menu.add_checkbutton(label='Word Wrap', underline=0, variable=self.word_wrap,
                                          command=self.toggle_word_wrap)
         self.format_menu.add_command(label='Font...', underline=0, command=self.set_font)
 
         # View Menu
-        self.menu_bar.add_cascade(label='View', underline=1, menu=self.thisViewMenu)
+        self.menu_bar.add_cascade(label='View', underline=0, menu=self.thisViewMenu)
         self.thisViewMenu.add_checkbutton(label='Status Bar', underline=0, variable=self.__show_status_bar,
                                           command=self.toggle_status_bar)
 
@@ -179,30 +188,26 @@ class Interface(Frame):
 
         self.master.config(menu=self.menu_bar)
 
-    def show_context_menu(self, event):
-        try:
-            self.context_menu = Menu(self.master, tearoff=0)
-            self.context_menu.add_command(label='Undo', underline=2, accelerator=self.shortcut_label('Z'),
-                                          command=self.undo)
-            self.context_menu.add_separator()
-            self.context_menu.add_command(label='Cut', underline=2, accelerator=self.shortcut_label('X'),
-                                          command=self.cut)
-            self.context_menu.add_command(label='Copy', underline=0, accelerator=self.shortcut_label('C'),
-                                          command=self.copy)
-            self.context_menu.add_command(label='Paste', underline=0, accelerator=self.shortcut_label('V'),
-                                          command=self.paste)
-            self.context_menu.add_command(label='Delete', underline=2, accelerator='Del', command=self.delete)
-            self.context_menu.add_separator()
-            self.context_menu.add_command(label='Select All', underline=2, accelerator=self.shortcut_label('A'),
-                                          command=self.select_all)
-            self.context_menu.add_separator()
-            self.context_menu.add_command(label='Search with Bing...', underline=0,
-                                          accelerator=self.shortcut_label('B'),
-                                          command=self.search_selected_text)
-            self.context_menu.tk_popup(event.x_root, event.y_root)
+    def __build_context_menu(self):
+        # Built once and never destroyed. Tk keeps track of the open menu, and when that disappears
+        # the menus at the top get stuck.
+        menu = self.context_menu = Menu(self.master, tearoff=0)
+        menu.add_command(label='Undo', underline=2, accelerator=self.shortcut_label('Z'), command=self.undo)
+        menu.add_separator()
+        menu.add_command(label='Cut', underline=2, accelerator=self.shortcut_label('X'), command=self.cut)
+        menu.add_command(label='Copy', underline=0, accelerator=self.shortcut_label('C'), command=self.copy)
+        menu.add_command(label='Paste', underline=0, accelerator=self.shortcut_label('V'), command=self.paste)
+        menu.add_command(label='Delete', underline=2, accelerator='Del', command=self.delete)
+        menu.add_separator()
+        menu.add_command(label='Select All', underline=2, accelerator=self.shortcut_label('A'),
+                         command=self.select_all)
+        menu.add_separator()
+        menu.add_command(label='Search with Bing...', underline=0, accelerator=self.shortcut_label('B'),
+                         command=self.search_selected_text)
 
-        finally:
-            self.context_menu.grab_release()
+    def show_context_menu(self, event):
+        self.gray_out(self.context_menu)
+        self.context_menu.tk_popup(event.x_root, event.y_root)
 
     def set_font(self):
         fnt = fontpicker.ask_font(family=self.fnt.actual(option='family'),
@@ -246,26 +251,29 @@ class Interface(Frame):
 
     def update_edit_menu(self):
         """Gray out what cannot be used right now. Runs when the menu opens."""
-        def enable(condition, *labels):
-            for label in labels:
-                self.edit_menu.entryconfig(label, state=NORMAL if condition else DISABLED)
+        self.gray_out(self.edit_menu)
+        has_text = self.text_area.compare('1.0', '<', 'end-1c')
+        for label in ('Find...', 'Find Next'):
+            self.edit_menu.entryconfig(label, state=NORMAL if has_text else DISABLED)
 
+    def gray_out(self, menu):
+        """Do that for the commands that the Edit menu and the right-click menu share."""
         try:
             can_paste = bool(self.clipboard_get())
         except TclError:
             can_paste = False
+        selected = bool(self.text_area.tag_ranges('sel'))
 
-        enable(self.text_area.edit('canundo'), 'Undo')
-        enable(self.text_area.tag_ranges('sel'), 'Cut', 'Copy', 'Delete', 'Search with Bing...')
-        enable(can_paste, 'Paste')
-        enable(self.text_area.compare('1.0', '<', 'end-1c'), 'Find...', 'Find Next')
+        for label, usable in (('Undo', self.text_area.edit('canundo')), ('Cut', selected), ('Copy', selected),
+                              ('Paste', can_paste), ('Delete', selected), ('Search with Bing...', selected)):
+            menu.entryconfig(label, state=NORMAL if usable else DISABLED)
 
     def shortcut_label(self, key):
         """Return the text the menus show for a shortcut."""
         if not self.is_mac:
             return 'Ctrl+' + key
-        # Command+H always hides the app on a Mac
-        return 'Option-Command-F' if key == 'H' else 'Command-' + key
+        # Command+H always hides the app on a Mac. Option would turn the letter into a symbol.
+        return 'Shift-Command-H' if key == 'H' else 'Command-' + key
 
     def __bind_shortcuts(self):
         shortcuts = {
@@ -283,7 +291,7 @@ class Interface(Frame):
         if self.is_mac:
             modifier = 'Command'
             del shortcuts['h']
-            self.bind_shortcut('<Option-Command-f>', self.show_find_replace)
+            self.bind_shortcut('<Command-H>', self.show_find_replace)
         else:
             modifier = 'Control'
             # Tk gives these keys Emacs meanings, such as deleting text. Notepad does nothing.
@@ -320,15 +328,93 @@ class Interface(Frame):
     def quit_application(self):
         if not confirm_close():
             return
+        self.save_settings()
         self.master.destroy()
-        exit()
+        sys.exit()
+
+    def load_settings(self):
+        """Pick up where the last session ended. Ignore anything that makes no sense."""
+        values = settings.load()
+        self.word_wrap.set(settings.flag(values, 'word_wrap'))
+        self.__show_status_bar.set(settings.flag(values, 'status_bar'))
+
+        size = settings.number(values, 'font_size', 1, 1000)
+        if size:
+            self.fnt = font.Font(family=settings.text(values, 'font_family') or self.fnt.cget('family'),
+                                 size=int(size),
+                                 weight='bold' if settings.flag(values, 'font_bold') else 'normal',
+                                 slant='italic' if settings.flag(values, 'font_italic') else 'roman')
+
+        setup = printing.PageSetup(system_language())
+        paper = settings.text(values, 'paper')
+        setup.paper = paper if paper in printing.PAPERS else setup.paper
+        setup.landscape = settings.flag(values, 'landscape')
+        setup.header = settings.text(values, 'header', setup.header)
+        setup.footer = settings.text(values, 'footer', setup.footer)
+        for side in ('left', 'right', 'top', 'bottom'):
+            setattr(setup, side, settings.number(values, 'margin_' + side, 0, 10000, getattr(setup, side)))
+        if setup.fits():
+            self.page_setup = setup
+
+        self.window_size = {name: settings.number(values, 'window_' + name, -100000, 100000)
+                            for name in ('width', 'height', 'x', 'y')}
+
+    def restore_window(self):
+        width, height, x, y = (self.window_size[name] for name in ('width', 'height', 'x', 'y'))
+        if None in (width, height, x, y):
+            return
+        master = self.master
+        width = int(min(max(width, 200), master.winfo_screenwidth()))
+        height = int(min(max(height, 100), master.winfo_screenheight()))
+        geometry = '%dx%d' % (width, height)
+
+        # leave the place to the system if the title bar would be off the screen, say after unplugging one
+        left, top = master.winfo_vrootx(), master.winfo_vrooty()
+        right = left + max(master.winfo_vrootwidth(), master.winfo_screenwidth())
+        bottom = top + max(master.winfo_vrootheight(), master.winfo_screenheight())
+        if left - width + 100 <= x <= right - 100 and top <= y <= bottom - 100:
+            geometry += '+%d+%d' % (x, y)
+        if os.name == 'nt':
+            # Let the menu bar settle first. It would take its height from the window every time.
+            master.update_idletasks()
+        master.geometry(geometry)
+
+    def remember_window(self):
+        """Note the size and place of the window, unless it is maximized or minimized."""
+        maximized = self.master.state() != 'normal'
+        if self.tk.call('tk', 'windowingsystem') == 'x11':
+            maximized = maximized or bool(self.master.attributes('-zoomed'))
+        match = re.match(r'(\d+)x(\d+)\+(-?\d+)\+(-?\d+)$', self.master.geometry())
+        if match and not maximized:
+            self.window_size = dict(zip(('width', 'height', 'x', 'y'), map(int, match.groups())))
+
+    def save_settings(self):
+        self.remember_window()
+        setup = self.page_setup
+        values = {
+            'word_wrap': self.word_wrap.get(),
+            'status_bar': self.__show_status_bar.get(),
+            'font_family': self.fnt.cget('family'),
+            'font_size': abs(self.fnt.cget('size')),
+            'font_bold': self.fnt.cget('weight') == 'bold',
+            'font_italic': self.fnt.cget('slant') == 'italic',
+            'paper': setup.paper,
+            'landscape': setup.landscape,
+            'header': setup.header,
+            'footer': setup.footer,
+        }
+        for side in ('left', 'right', 'top', 'bottom'):
+            values['margin_' + side] = getattr(setup, side)
+        for name, value in self.window_size.items():
+            if value is not None:
+                values['window_' + name] = value
+        settings.save(values)
 
     def undo(self, *_):
         self.text_area.event_generate('<<Undo>>')
 
     def on_click(self, *_):
         self.refresh()
-        self.context_menu.destroy()
 
     def on_scroll(self, first, last):
         self.scroll_bar_y.set(first, last)
@@ -864,18 +950,10 @@ class PageSetupWindow(Dialog):
             setattr(setup, note, entry.get())
         try:
             for side, entry in self.margins.items():
-                margin = float(entry.get().replace(',', '.')) * self.unit
-                if not margin >= 0:
-                    return None
-                setattr(setup, side, margin)
+                setattr(setup, side, float(entry.get().replace(',', '.')) * self.unit)
         except ValueError:
             return None
-
-        # there has to be an inch of paper left to print on
-        width, height = setup.page_size()
-        if width - setup.left - setup.right < printing.INCH or height - setup.top - setup.bottom < printing.INCH:
-            return None
-        return setup
+        return setup if setup.fits() else None
 
     def draw_preview(self, *_):
         setup = self.read_setup()
@@ -1034,8 +1112,6 @@ def confirm_close():
 
 
 def open_file(*_):
-    global FILE, LINE_ENDING
-
     if not confirm_close():
         return
 
@@ -1047,17 +1123,32 @@ def open_file(*_):
     if not path:
         return
 
+    open_path(path)
+
+
+def open_documents(*paths):
+    """Open the first of the files that a Mac hands over. There is only one window."""
+    if paths and confirm_close():
+        open_path(paths[0])
+
+
+def open_path(path):
+    """Open a file in place of the current document. Return whether that worked."""
+    global FILE, LINE_ENDING, ENCODING
+
     # Read everything before touching the current document, so a failure leaves it as it was
     try:
         log.info("attempting to open file " + path)
-        text, line_ending = read_file(path)
+        with open(path, 'rb') as f:
+            text, encoding = textfile.decode(f.read())
     except (OSError, UnicodeError) as error:
         log.error('unable to open %s: %s', path, error)
         messagebox.showerror('Notepad', 'Unable to open this file:\n' + path + '\n\n' + str(error))
-        return
+        return False
 
     FILE = path
-    LINE_ENDING = line_ending
+    ENCODING = encoding
+    text, LINE_ENDING = textfile.split_line_ending(text)
     notepad.load_text(text)
     notepad.set_title(os.path.basename(FILE))
     log.info(FILE + " opened")
@@ -1065,10 +1156,33 @@ def open_file(*_):
     if text.split('\n', 1)[0].strip().upper() == '.LOG':
         log.info(FILE + ' is a log, appending time stamp.')
         notepad.add_log_entry()
+    return True
+
+
+def open_from_command_line(words):
+    """Open the file named when starting Notepad. Return False to not start after all."""
+    # Like Notepad, take everything as one name, and fill in .txt
+    path = os.path.abspath(' '.join(words))
+    if not os.path.exists(path) and not os.path.splitext(path)[1]:
+        path += '.txt'
+    if os.path.exists(path):
+        open_path(path)
+        return True
+
+    answer = messagebox.askyesnocancel('Notepad', 'Cannot find the %s file.\n\n'
+                                       'Do you want to create a new file?' % path, icon='warning')
+    if answer:
+        try:
+            open(path, 'xb').close()
+        except OSError as error:
+            messagebox.showerror('Notepad', 'Unable to create this file:\n' + path + '\n\n' + str(error))
+        else:
+            open_path(path)
+    return answer is not None
 
 
 def new_file(*_):
-    global FILE, LINE_ENDING
+    global FILE, LINE_ENDING, ENCODING
 
     if not confirm_close():
         return
@@ -1076,46 +1190,101 @@ def new_file(*_):
     notepad.set_title('Untitled')
     FILE = ''
     LINE_ENDING = os.linesep
+    ENCODING = textfile.DEFAULT
     notepad.load_text('')
 
 
 def save_file_as():
     """Ask where to save. Return True only if the file was written."""
-    global FILE
+    global FILE, ENCODING
 
-    path = asksaveasfilename(initialfile=os.path.basename(FILE) or 'Untitled.txt', defaultextension='.txt',
-                             filetypes=[('All Files', '*'), ('Text Documents', '*.txt')])
-    if not path or not write_file(path):
+    path, encoding = ask_save_name()
+    if not path or not write_file(path, encoding):
         return False
 
     FILE = path
+    ENCODING = encoding
     notepad.set_title(os.path.basename(FILE))
     return True
+
+
+def ask_save_name():
+    """Show the Save As window. Return the path, or something empty, and the encoding."""
+    current = textfile.choice_for(ENCODING)
+    options = dict(initialfile=os.path.basename(FILE) or 'Untitled.txt', defaultextension='.txt')
+
+    if notepad.tk.call('tk', 'windowingsystem') == 'x11':
+        choice = StringVar(notepad, current)
+        encoding_list = EncodingList(notepad, choice)
+        try:
+            path = asksaveasfilename(filetypes=[('All Files', '*'), ('Text Documents', '*.txt')], **options)
+        finally:
+            encoding_list.remove()
+        chosen = choice.get()
+    else:
+        # The window belongs to the system, where the list of file types is all there is to add to
+        types = {'Text Documents, ' + name: name for name in textfile.CHOICES}
+        choice = StringVar(notepad, 'Text Documents, ' + current)
+        path = asksaveasfilename(filetypes=[(name, '*.txt') for name in types] + [('All Files', '*')],
+                                 typevariable=choice, **options)
+        chosen = types.get(choice.get(), current)
+    return path, ENCODING if chosen == current else chosen
+
+
+class EncodingList:
+    """Adds a list of encodings to the Save As window on Linux, which Tk draws itself."""
+
+    ROWS = '.__tk_filedialog.contents.f2'  # where Tk keeps the file name and type
+
+    def __init__(self, master, variable):
+        self.master = master
+        self.variable = variable
+        self.widgets = []
+        self.timer = master.after(10, self.add)
+
+    def add(self):
+        call = self.master.tk.call
+        if not int(call('winfo', 'exists', self.ROWS)) or not int(call('winfo', 'ismapped', self.ROWS)):
+            self.timer = self.master.after(10, self.add)
+            return
+        self.timer = None
+        label, choices = self.ROWS + '.encoding_label', self.ROWS + '.encoding'
+        call('ttk::label', label, '-text', 'Encoding:', '-anchor', 'e')
+        call('ttk::combobox', choices, '-textvariable', str(self.variable), '-values', textfile.CHOICES,
+             '-state', 'readonly')
+        self.widgets = [label, choices]
+        call('grid', label, '-row', 3, '-column', 0, '-padx', 4, '-pady', 3, '-sticky', 'ew')
+        call('grid', choices, '-row', 3, '-column', 1, '-padx', 2, '-pady', 3, '-sticky', 'ew')
+
+    def remove(self):
+        # Tk uses the same window for Open, which must not have the list
+        if self.timer is not None:
+            self.master.after_cancel(self.timer)
+        for widget in self.widgets:
+            self.master.tk.call('destroy', widget)
 
 
 def save_file(*_):
     """Save to the current file, or ask for one. Return True only if the file was written."""
     if FILE:
-        return write_file(FILE)
+        return write_file(FILE, ENCODING)
     return save_file_as()
 
 
-def read_file(path):
-    """Return the text with plain \\n line endings, and the line ending the file uses."""
-    with open(path, 'rb') as f:
-        text = f.read().decode(locale.getpreferredencoding(False))
-
-    windows = text.count('\r\n')
-    counts = {'\r\n': windows, '\n': text.count('\n') - windows, '\r': text.count('\r') - windows}
-    line_ending = max(counts, key=counts.get) if any(counts.values()) else os.linesep
-
-    return text.replace('\r\n', '\n').replace('\r', '\n'), line_ending
-
-
-def write_file(path):
+def write_file(path, encoding):
+    """Return whether the file was written."""
     try:
         # Convert everything first. Opening the file for writing empties it, so nothing may fail after that.
-        data = notepad.get_text().replace('\n', LINE_ENDING).encode(locale.getpreferredencoding(False))
+        text = notepad.get_text().replace('\n', LINE_ENDING)
+        try:
+            data = textfile.encode(text, encoding)
+        except UnicodeEncodeError:
+            if not messagebox.askokcancel('Notepad', '%s\n\nSome characters in this text do not exist in the %s '
+                                          'encoding. If you go on, they are saved as question marks.\n\nTo keep them, '
+                                          'click Cancel, then use Save As and choose Unicode or UTF-8.'
+                                          % (path, encoding), icon='warning'):
+                return False
+            data = textfile.encode(text, encoding, 'replace')
         with open(path, 'wb') as f:
             f.write(data)
     except (OSError, UnicodeError) as error:
@@ -1153,15 +1322,21 @@ def get_signature(contents):
 # global vars
 FILE = ''  # path to current file
 LINE_ENDING = os.linesep  # line ending of the current file, kept when saving
+ENCODING = textfile.DEFAULT  # one of textfile.CODECS, kept when saving
 notepad = None  # the running Interface, set by main()
 
 
 def main():
     global notepad
     log.basicConfig(level=log.INFO)
-    window = Tk()
+    window = Tk(className='Notepad')  # the name that a Linux desktop knows the program by
     window.geometry("800x600")
     notepad = Interface(window)
+    if len(sys.argv) > 1:
+        window.update()  # show the window first, behind any question about the file
+        if not open_from_command_line(sys.argv[1:]):
+            window.destroy()
+            return
     notepad.run()
 
 

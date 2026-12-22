@@ -43,6 +43,12 @@ class PageSetup:
         self.header = '&f'
         self.footer = 'Page &p'
 
+    def fits(self):
+        """Return whether the margins leave at least an inch of paper to print on."""
+        width, height = self.page_size()
+        return (min(self.left, self.right, self.top, self.bottom) >= 0
+                and width - self.left - self.right >= INCH and height - self.top - self.bottom >= INCH)
+
     def page_size(self):
         width, height = PAPERS[self.paper][:2]
         return (height, width) if self.landscape else (width, height)

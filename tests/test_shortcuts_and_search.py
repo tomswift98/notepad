@@ -62,8 +62,8 @@ class ShortcutTest(EditorTest):
             app.notepad = app.Interface(self.window)
         self.text = app.notepad.text_area
         self.assertEqual(app.notepad.file_menu.entrycget('New', 'accelerator'), 'Command-N')
-        self.assertEqual(app.notepad.edit_menu.entrycget('Replace...', 'accelerator'), 'Option-Command-F')
-        for key in ('<Command-n>', '<Command-s>', '<Command-f>', '<Option-Command-f>', '<Button-2>',
+        self.assertEqual(app.notepad.edit_menu.entrycget('Replace...', 'accelerator'), 'Shift-Command-H')
+        for key in ('<Command-n>', '<Command-s>', '<Command-f>', '<Command-H>', '<Button-2>',
                     '<Control-Button-1>'):
             self.assertTrue(self.text.bind(key), key)
 
