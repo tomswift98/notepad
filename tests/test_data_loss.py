@@ -69,15 +69,14 @@ class DataLossTest(EditorTest):
 
     def test_unreadable_file_is_left_alone(self):
         good = self.path('good.txt', b'good\n')
-        bad = self.path('bad.txt', b'caf\xe9\n')
+        bad = self.path('bad.txt', b'\xff\xfea\0b')  # says it is UTF-16, but ends in half a character
         self.open(good)
-        with self.encoding('utf-8'):
-            self.open(bad)
+        self.open(bad)
         self.error.assert_called_once()
         self.assertEqual(self.contents(), 'good\n')
         self.assertEqual(app.FILE, good)
         app.save_file()
-        self.assertEqual(self.read(bad), b'caf\xe9\n')
+        self.assertEqual(self.read(bad), b'\xff\xfea\0b')
 
     def test_cancelled_dialogs_keep_the_current_file(self):
         path = self.path('a.txt', b'hello\n')
@@ -111,11 +110,16 @@ class DataLossTest(EditorTest):
             'empty': b'',
             'only a newline': b'\n',
             'accents and emoji': 'caf\u00e9 \u2603 \U0001f600\n'.encode('utf-8'),
-            'byte order mark': b'\xef\xbb\xbfhi\r\n',
+            'byte order mark': b'\xef\xbb\xbfcaf\xc3\xa9\r\n',
+            'only a byte order mark': b'\xef\xbb\xbf',
+            'ANSI': b'caf\xe9 \x80\r\n',
+            'Unicode': '\ufeffcaf\u00e9 \U0001f600\r\n'.encode('utf-16-le'),
+            'Unicode big endian': '\ufeffcaf\u00e9 \u4e2d\n'.encode('utf-16-be'),
         }
         path = self.path('same.txt')
         for name, data in samples.items():
-            with self.subTest(name), self.encoding('utf-8'):
+            with self.subTest(name):
+                app.notepad.mark_saved()
                 self.path('same.txt', data)
                 self.open(path)
                 for _ in range(3):
@@ -137,15 +141,18 @@ class DataLossTest(EditorTest):
         app.save_file()
         self.assertEqual(self.read(path), ('one' + os.linesep + 'two').encode())
 
-    def test_failed_encoding_leaves_the_file_alone(self):
-        path = self.path('a.txt', b'precious')
+    def test_characters_the_encoding_lacks(self):
+        path = self.path('a.txt', b'caf\xe9')
         self.open(path)
-        self.text.insert('1.0', '\u2603')
-        with self.encoding('cp1252'):
-            self.assertFalse(app.save_file())
-        self.error.assert_called_once()
-        self.assertEqual(self.read(path), b'precious')
+        self.text.insert('1.0', '\u4e2d')
+        self.assertFalse(app.save_file())
+        self.ask_ok.assert_called_once()
+        self.assertEqual(self.read(path), b'caf\xe9')
         self.assertTrue(app.notepad.has_changed())
+
+        self.ask_ok.return_value = True
+        self.assertTrue(app.save_file())
+        self.assertEqual(self.read(path), b'?caf\xe9')
 
 
 if __name__ == '__main__':

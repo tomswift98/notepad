@@ -33,17 +33,25 @@ class EditorTest(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.folder = folder.name
 
+        # never touch the settings of whoever runs the tests
+        settings_path = mock.patch.object(app.settings, 'PATH', os.path.join(self.folder, 'settings', 'settings.json'))
+        settings_path.start()
+        self.addCleanup(settings_path.stop)
+
         self.ask = self.patch(app.messagebox, 'askyesnocancel')
+        self.ask_ok = self.patch(app.messagebox, 'askokcancel')
         self.error = self.patch(app.messagebox, 'showerror')
         self.info = self.patch(app.messagebox, 'showinfo')
         self.open_dialog = self.patch(app, 'askopenfilename')
         self.save_dialog = self.patch(app, 'asksaveasfilename')
         # unless a test says otherwise, every question is cancelled
         self.ask.return_value = CANCEL
+        self.ask_ok.return_value = False
         self.open_dialog.return_value = self.save_dialog.return_value = ''
 
         app.FILE = ''
         app.LINE_ENDING = os.linesep
+        app.ENCODING = app.textfile.DEFAULT
         app.notepad = app.Interface(self.window)
         self.text = app.notepad.text_area
         self.window.update()
@@ -77,9 +85,6 @@ class EditorTest(unittest.TestCase):
         self.open_dialog.return_value = path
         app.open_file()
 
-    def encoding(self, name):
-        return mock.patch.object(app.locale, 'getpreferredencoding', return_value=name)
-
     def contents(self):
         return self.text.get('1.0', 'end-1c')
 
@@ -100,7 +105,7 @@ class EditorTest(unittest.TestCase):
     def press(self, key, widget=None):
         """Send a real key press, such as '<Control-n>'. On a Mac, press the Mac version of a shortcut."""
         if app.notepad.is_mac:
-            key = key.replace('<Control-h>', '<Option-Command-f>').replace('<Control-', '<Command-')
+            key = key.replace('<Control-h>', '<Command-H>').replace('<Control-', '<Command-')
         widget = widget or self.text
         widget.focus_force()
         self.window.update()

@@ -3,6 +3,7 @@ import os
 import subprocess
 import sys
 import unittest
+from unittest import mock
 
 from support import REPO, EditorTest, app
 
@@ -76,6 +77,20 @@ class EditingTest(EditorTest):
         self.press('<Control-a>')
         self.press('<F5>')
         self.assertRegex(self.contents(), r'^\d\d:\d\d [AP]M \d\d/\d\d/\d{4}$')
+
+    def test_right_click_menu_survives_a_click(self):
+        # Destroying it while it was open left the menus at the top stuck
+        menu = app.notepad.context_menu
+        self.write('abc')
+        with mock.patch.object(menu, 'tk_popup') as popup:
+            self.text.event_generate('<Button-3>', x=5, y=5)
+        popup.assert_called_once()
+        self.assertEqual(menu.entrycget('Copy', 'state'), 'disabled')
+        self.text.event_generate('<Button-1>', x=5, y=5)
+        self.text.event_generate('<ButtonRelease-1>', x=5, y=5)
+        self.window.update()
+        self.assertTrue(menu.winfo_exists())
+        self.assertIs(app.notepad.context_menu, menu)
 
     # status bar
 
@@ -201,7 +216,16 @@ class FontTest(EditorTest):
 class StartTest(EditorTest):
     def test_has_an_icon(self):
         if os.name != 'nt':
-            self.assertGreater(app.notepad.icon.width(), 0)
+            self.assertEqual([icon.width() for icon in app.notepad.icons], [256, 48])
+
+    def test_menu_letters(self):
+        menu = app.notepad.menu_bar
+        letters = {}
+        for i in range(menu.index('end') + 1):
+            if menu.type(i) == 'cascade':
+                label = menu.entrycget(i, 'label')
+                letters[label] = label[int(menu.entrycget(i, 'underline'))]
+        self.assertEqual(letters, {'File': 'F', 'Edit': 'E', 'Format': 'o', 'View': 'V', 'Help': 'H'})
 
     def test_save_as_suggests_a_usable_name(self):
         self.save_dialog.return_value = ''
