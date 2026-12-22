@@ -51,6 +51,7 @@ class EditorTest(unittest.TestCase):
 
         app.FILE = ''
         app.LINE_ENDING = os.linesep
+        app.MIXED_LINES = app.ZERO_SIGN = app.ON_DISK = None
         app.ENCODING = app.textfile.DEFAULT
         app.notepad = app.Interface(self.window)
         self.text = app.notepad.text_area
@@ -66,6 +67,10 @@ class EditorTest(unittest.TestCase):
 
     def close_window(self):
         try:
+            # Tk 8.6 crashes if a program ends while one of its closed windows still counts as focused, and the next
+            # one in the same process takes the focus. Only the tests run several in one process.
+            self.window.focus_force()
+            self.window.update()
             self.window.destroy()
         except tkinter.TclError:
             pass  # the test already closed it

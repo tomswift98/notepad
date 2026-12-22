@@ -1,6 +1,7 @@
 """Makes the program look like classic Notepad where the system does not do so by itself."""
+import ctypes
 import os
-from tkinter import Button, Checkbutton, Radiobutton, Scrollbar, TclError, font, ttk
+from tkinter import Button, Checkbutton, PhotoImage, Radiobutton, Scrollbar, TclError, font, ttk
 
 # the colors of the Windows Classic theme
 GRAY = '#d4d0c8'
@@ -17,6 +18,37 @@ ARROW_BORDER = 2  # pixels that a scroll bar is wider than its arrows
 def is_x11(window):
     """Windows and Mac draw their own menus, buttons and scroll bars. On Linux that is up to Tk."""
     return window.tk.call('tk', 'windowingsystem') == 'x11'
+
+
+def follow_desktop_scale(window):
+    """Use the scale that is set in Xfce, KDE or GNOME, for screens with small pixels. Tk 8.6 does not look at it."""
+    if not is_x11(window):
+        return
+    dots = desktop_dots_per_inch()
+    if dots:
+        window.tk.call('tk', 'scaling', dots / 72)
+        for name in font.names(window):  # they were measured for the old scale
+            named = font.nametofont(name, window)
+            named.config(size=named.cget('size'))
+
+
+def desktop_dots_per_inch():
+    """Return what the desktop tells X programs, 96 for a scale of 100%, or None if it says nothing useful."""
+    try:
+        x11 = ctypes.CDLL('libX11.so.6')
+        x11.XOpenDisplay.restype = ctypes.c_void_p
+        x11.XGetDefault.restype = ctypes.c_char_p
+        x11.XGetDefault.argtypes = ctypes.c_void_p, ctypes.c_char_p, ctypes.c_char_p
+        x11.XCloseDisplay.argtypes = ctypes.c_void_p,
+        display = x11.XOpenDisplay(None)
+        if not display:
+            return None
+        value = x11.XGetDefault(display, b'Xft', b'dpi')
+        x11.XCloseDisplay(display)
+        dots = float(value or 0)
+    except (OSError, AttributeError, ValueError):
+        return None
+    return dots if 48 <= dots <= 768 else None
 
 
 def use_classic_look(window):
@@ -47,7 +79,7 @@ def use_classic_look(window):
     for name in ('TEntry', 'TCombobox'):
         style.map(name, fieldbackground=[('readonly', 'white')])
     arrow_size = max(SCROLL_BAR_WIDTH, pixels(window, SCROLL_BAR_WIDTH)) - ARROW_BORDER
-    style.configure('TCombobox', arrowsize=arrow_size)
+    center_arrows(window, style, arrow_size)
     style.configure('TScrollbar', arrowsize=arrow_size)
     style.map('TScrollbar', background=[], arrowcolor=[('disabled', DARK_GRAY)])
     for direction, first, last, sides in (('Vertical', 'up', 'down', 'ns'), ('Horizontal', 'left', 'right', 'ew')):
@@ -57,13 +89,71 @@ def use_classic_look(window):
             (part + last + 'arrow', {'side': 'bottom' if sides == 'ns' else 'right', 'sticky': ''})]})])
 
 
+    if icon_scale(window) > 1:
+        enlarge_marks(window)
+
     # Tk's own icons for message boxes are a light bulb and a red and white triangle
     for name, file in (('information', 'info'), ('warning', 'warning'), ('error', 'error')):
         try:
-            window.tk.call('::tk::icons::' + name, 'configure', '-data', '', '-file',
-                           os.path.join(FOLDER, 'message-%s.png' % file))
+            icon = PhotoImage(master=window, file=os.path.join(FOLDER, 'message-%s.png' % file))
+            times = icon_scale(window)
+            window.tk.call('::tk::icons::' + name, 'configure', '-data', '', '-file', '')
+            window.tk.call('::tk::icons::' + name, 'copy', icon, '-zoom', times, times, '-shrink')
         except TclError:
             pass  # keep the ones of Tk
+
+
+def center_arrows(window, style, size):
+    """Tk draws the triangle of a drop-down list too low in its button. Put a picture of one in the middle instead."""
+    picture = PhotoImage(master=window, width=size - ARROW_BORDER, height=size - ARROW_BORDER)
+    middle, height = picture.width() // 2, max(4, size // 4)
+    for i in range(height):
+        row = middle - height // 2 + i
+        picture.put('black', to=(middle - height + 1 + i, row, middle + height - i, row + 1))
+    window.arrow_picture = picture  # Tk forgets it when nothing refers to it
+    if 'Arrow.picture' not in style.element_names():
+        style.element_create('Arrow.picture', 'image', picture)
+        style.element_create('Arrow.border', 'from', 'alt')
+    style.configure('TCombobox', relief='raised', borderwidth=2)
+    style.layout('TCombobox', [('Combobox.field', {'sticky': 'nswe', 'children': [
+        ('Arrow.border', {'side': 'right', 'sticky': 'ns', 'children': [
+            ('Arrow.fill', {'sticky': 'nswe', 'children': [('Arrow.picture', {'sticky': ''})]})]}),
+        ('Combobox.padding', {'expand': '1', 'sticky': 'nswe', 'children': [
+            ('Combobox.textarea', {'sticky': 'nswe'})]})]})])
+
+
+# The marks of Windows, in pixels: D and K are the shadow, L and G the light, W the inside, and X only when it is on
+CHECK_MARK = (
+    'DDDDDDDDDDDDL', 'DKKKKKKKKKKGL', 'DKWWWWWWWWWGL', 'DKWWWWWWWXWGL', 'DKWWWWWWXXWGL',
+    'DKWXWWWXXXWGL', 'DKWXXWXXXWWGL', 'DKWXXXXXWWWGL', 'DKWWXXXWWWWGL', 'DKWWWXWWWWWGL',
+    'DKWWWWWWWWWGL', 'DGGGGGGGGGGGL', 'LLLLLLLLLLLLL')
+ROUND_MARK = (
+    '    DDDD    ', '  DDKKKKDD  ', ' DKKWWWWKKL ', ' DKWWWWWWGL ', 'DKWWWXXWWWGL', 'DKWWXXXXWWGL', 'DKWWXXXXWWGL',
+    'DKWWWXXWWWGL', ' DKWWWWWWGL ', ' DGGWWWWGGL ', '  LLGGGGLL  ', '    LLLL    ')
+
+
+def enlarge_marks(window):
+    """Use pictures for check boxes and round buttons. Tk draws its own in one size, which is tiny on such a screen."""
+    times = icon_scale(window)
+    window.marks = []  # Tk forgets them when nothing refers to them
+    for kind, rows in (('Checkbutton', CHECK_MARK), ('Radiobutton', ROUND_MARK)):
+        for option, on in (('image', False), ('selectImage', True)):
+            colors = {'D': DARK_GRAY, 'K': '#404040', 'L': 'white', 'G': GRAY, 'W': 'white',
+                      'X': 'black' if on else 'white'}
+            picture = PhotoImage(master=window, width=(len(rows[0]) + 5) * times, height=len(rows) * times)
+            for y, row in enumerate(rows):
+                for x, name in enumerate(row):
+                    if name in colors:
+                        picture.put(colors[name], to=(x * times, y * times, (x + 1) * times, (y + 1) * times))
+            window.marks.append(picture)
+            window.option_add('*%s.%s' % (kind, option), picture)
+        for option, value in (('indicatorOn', 0), ('compound', 'left'), ('borderWidth', 0), ('selectColor', GRAY)):
+            window.option_add('*%s.%s' % (kind, option), value)
+
+
+def icon_scale(window):
+    """Return how many times to enlarge icons for the screen: twice from about 160%. Whole steps keep them sharp."""
+    return max(1, int(window.winfo_fpixels('1i') / 96 + 0.4)) if is_x11(window) else 1
 
 
 def pixels(window, count):
@@ -146,6 +236,14 @@ def add_alt_key(window, widget, position, target=None):
     letter = widget.cget('text')[position]
     for key in (letter.lower(), letter.upper()):  # upper case with Caps Lock on
         window.bind('<Alt-%s>' % key, run)
+
+
+def dialog_units(window):
+    """Return the pixels in a horizontal and a vertical dialog unit. Windows lays out its dialogs in these, so that
+    they grow with the font: a quarter of the width of an average letter, and an eighth of the height of a line."""
+    letters = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ'
+    default = font.Font(window, name='TkDefaultFont', exists=True)
+    return default.measure(letters) / len(letters) / 4, default.metrics('linespace') / 8
 
 
 def place_over(window, parent):

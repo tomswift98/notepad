@@ -11,6 +11,7 @@ if getattr(sys, 'frozen', False) and sys.platform.startswith('linux'):
     if original:
         os.environ['LD_LIBRARY_PATH'] = original
 
+import filewindow  # noqa: E402
 import notepad  # noqa: E402
 import printing  # noqa: E402
 import settings  # noqa: E402
@@ -38,6 +39,8 @@ def self_test():
         for show in (editor.show_find_replace, editor.show_page_setup, editor.show_print):
             show()
             window.update()
+        if sys.platform.startswith('linux'):
+            filewindow.FileWindow(window, save=False).destroy()
         if sys.platform == 'darwin' and printing.pdf_class() is not printing.CoreTextPdf:
             raise RuntimeError('unable to print in the chosen font')
         pdf = os.path.join(folder, 'test.pdf')

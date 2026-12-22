@@ -2,10 +2,13 @@
 import os
 import subprocess
 import sys
+import tkinter
 import unittest
 from unittest import mock
 
 from support import REPO, EditorTest, app
+
+import filewindow
 
 
 class ClassicLookTest(EditorTest):
@@ -245,6 +248,22 @@ class EditingTest(EditorTest):
         self.text.event_generate('<Button-1>', x=x, y=y + height // 2)
         self.assertEqual(self.position(), 'Ln 1, Col 4')
 
+    def test_status_bar_shows_the_line_endings(self):
+        def shown():
+            self.window.update()
+            return app.notepad.line_ending.cget('text').strip()
+        system = 'Windows (CRLF)' if os.name == 'nt' else 'Unix (LF)'
+        self.assertEqual(shown(), system)
+        for data, text in ((b'a\r\nb\r\n', 'Windows (CRLF)'), (b'a\nb\n', 'Unix (LF)'), (b'a\rb\r', 'Macintosh (CR)'),
+                           (b'a', system), (b'a\nb\r\nc\r\n', 'Mixed (mostly CRLF)')):
+            self.open(self.path('a.txt', data))
+            self.assertEqual(shown(), text)
+        self.text.delete('1.0', '2.0')
+        app.save_file()
+        self.assertEqual(shown(), 'Windows (CRLF)')
+        app.new_file()
+        self.assertEqual(shown(), system)
+
     def test_status_bar_does_not_cover_the_scroll_bar(self):
         for _ in range(3):
             app.notepad.thisViewMenu.invoke('Status Bar')
@@ -269,6 +288,92 @@ class EditingTest(EditorTest):
         app.notepad.mark_saved()
         self.open(self.path('b.txt', b'.logical notes'))
         self.assertEqual(self.contents(), '.logical notes')
+
+
+class LayoutTest(EditorTest):
+    """Find, Replace and Go To are laid out in the units of Windows, which have to fit every font."""
+
+    def test_nothing_is_cut_off(self):
+        for size in (8, 10, 14):
+            app.font.nametofont('TkDefaultFont', self.window).config(size=size)
+            for show in (app.notepad.show_find, app.notepad.show_find_replace, app.notepad.show_goto):
+                show()
+                dialog = app.notepad.dialog
+                self.settle()
+                for widget in dialog.winfo_children():
+                    with self.subTest(size=size, window=dialog.title(), widget=str(widget)):
+                        self.assertLessEqual(widget.winfo_x() + widget.winfo_width(), dialog.winfo_width())
+                        self.assertLessEqual(widget.winfo_y() + widget.winfo_height(), dialog.winfo_height())
+                        if widget.winfo_class() in ('Label', 'Checkbutton', 'Radiobutton'):
+                            self.assertLessEqual(widget.winfo_reqwidth(), widget.winfo_width())
+                        elif widget.winfo_class() == 'TButton':
+                            text = app.font.nametofont('TkDefaultFont', self.window).measure(widget.cget('text'))
+                            self.assertLess(text + 6, widget.winfo_width())
+
+    def test_buttons_line_up(self):
+        app.notepad.show_goto()
+        self.settle()
+        dialog = app.notepad.dialog
+        cancel = next(widget for widget in dialog.winfo_children()
+                      if widget.winfo_class() == 'TButton' and widget.cget('text') == 'Cancel')
+        self.assertAlmostEqual(cancel.winfo_x() + cancel.winfo_width(),
+                               dialog.entry_line.winfo_x() + dialog.entry_line.winfo_width(), delta=1)
+        app.notepad.show_find_replace()
+        self.settle()
+        buttons = app.notepad.dialog.buttons
+        shapes = {(button.winfo_x(), button.winfo_width(), button.winfo_height()) for button in buttons}
+        self.assertEqual(len(shapes), 1)
+
+
+class ScaleTest(EditorTest):
+    """On Linux, the desktop says how much to enlarge everything."""
+
+    def setUp(self):
+        super().setUp()
+        if not app.look.is_x11(self.window):
+            self.skipTest('Windows and Mac see to this themselves')
+
+    def restart(self, dots):
+        self.close_window()
+        self.window = tkinter.Tk()
+        self.window.report_callback_exception = lambda *error: self.callback_errors.append(error[1])
+        with mock.patch.object(app.look, 'desktop_dots_per_inch', return_value=dots):
+            app.look.follow_desktop_scale(self.window)
+        app.notepad = app.Interface(self.window)
+        self.text = app.notepad.text_area
+        self.window.update()
+
+    def test_everything_grows(self):
+        found = {}
+        for dots, icon in ((96, 16), (120, 16), (144, 16), (192, 32), (288, 48)):
+            self.restart(dots)
+            window = filewindow.FileWindow(self.window, save=False)
+            self.settle()
+            found[dots] = window.winfo_width()
+            self.assertEqual(window.images['folder'].width(), icon)
+            self.assertGreaterEqual(window.view.row_height, window.view.font.metrics('linespace'))
+            window.destroy()
+            app.notepad.show_find()
+            self.settle()
+            dialog = app.notepad.dialog
+            for widget in dialog.winfo_children():
+                if widget.winfo_class() in ('Label', 'Checkbutton', 'Radiobutton'):
+                    self.assertLessEqual(widget.winfo_reqwidth(), widget.winfo_width(), (dots, str(widget)))
+        self.assertAlmostEqual(found[192] / found[96], 2, delta=0.25)
+
+    def test_reads_the_scale_of_the_desktop(self):
+        with mock.patch.object(app.look.ctypes, 'CDLL') as library:
+            for value, dots in ((b'192', 192), (b'96.5', 96.5), (None, None), (b'x', None), (b'-1', None),
+                                (b'9999', None)):
+                library.return_value.XGetDefault.return_value = value
+                self.assertEqual(app.look.desktop_dots_per_inch(), dots)
+            library.side_effect = OSError
+            self.assertIsNone(app.look.desktop_dots_per_inch())
+
+    def test_nothing_changes_without_a_setting(self):
+        before = self.window.winfo_fpixels('1i')
+        self.restart(None)
+        self.assertEqual(self.window.winfo_fpixels('1i'), before)
 
 
 class FontTest(EditorTest):
@@ -334,6 +439,31 @@ class FontTest(EditorTest):
     def test_enter_accepts_and_escape_cancels(self):
         self.assertTrue(self.choose(lambda dialog: self.press('<Return>', dialog.entry_size)))
         self.assertFalse(self.choose(lambda dialog: self.press('<Escape>', dialog.entry_size)))
+
+    def test_style_box_cannot_be_changed_except_with_the_arrow_keys(self):
+        def action(dialog):
+            for key in ('x', '<BackSpace>'):
+                self.press(key, dialog.entry_format)
+            self.assertEqual(dialog.var_format.get(), 'Regular')
+            for key, style in (('<Down>', 'Italic'), ('<Down>', 'Bold'), ('<Up>', 'Italic'), ('<Up>', 'Regular'),
+                               ('<Up>', 'Regular'), ('<Down>', 'Italic')):
+                self.press(key, dialog.entry_format)
+                self.assertEqual(dialog.entry_format.get(), style)
+            dialog.ok()
+        self.assertEqual(self.choose(action)['slant'], 'italic')
+
+    def test_offers_the_sizes_of_windows(self):
+        sizes = []
+        self.choose(lambda dialog: sizes.extend(dialog.list_size.get(0, 'end')))
+        self.assertEqual([int(size) for size in sizes], [8, 9, 10, 11, 12, 14, 16, 18, 20, 22, 24, 26, 28, 36, 48, 72])
+
+    def test_large_sample_does_not_change_the_window(self):
+        def action(dialog):
+            size = dialog.winfo_width(), dialog.winfo_height()
+            self.type_size(dialog, '72')
+            self.settle()
+            self.assertEqual((dialog.winfo_width(), dialog.winfo_height()), size)
+        self.choose(action)
 
     def test_arrow_keys_stop_at_the_ends(self):
         def action(dialog):
