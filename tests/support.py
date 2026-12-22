@@ -98,7 +98,9 @@ class EditorTest(unittest.TestCase):
             return False
 
     def press(self, key, widget=None):
-        """Send a real key press, such as '<Control-n>'."""
+        """Send a real key press, such as '<Control-n>'. On a Mac, press the Mac version of a shortcut."""
+        if app.notepad.is_mac:
+            key = key.replace('<Control-h>', '<Option-Command-f>').replace('<Control-', '<Command-')
         widget = widget or self.text
         widget.focus_force()
         self.window.update()

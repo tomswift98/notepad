@@ -302,6 +302,10 @@ class Interface(Frame):
             self.text_area.bind(event, self.refresh)
         self.text_area.bind('<Button-1>', self.on_click)
         self.text_area.bind('<Button-3>', self.show_context_menu)
+        if self.is_mac:
+            # Tk 8.6 calls the right button 2 on a Mac, where Control and a click means the same
+            self.text_area.bind('<Button-2>', self.show_context_menu)
+            self.text_area.bind('<Control-Button-1>', self.show_context_menu)
         # not on the text area itself, where it would run for Ctrl+Y as well
         self.master.bind_class('Text', '<<Paste>>', self.on_paste)
 

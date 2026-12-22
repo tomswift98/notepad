@@ -21,6 +21,8 @@ class ShortcutTest(EditorTest):
         self.assertEqual(self.contents(), 'hello\n')
 
     def test_leftover_emacs_keys_do_nothing(self):
+        if app.notepad.is_mac:
+            self.skipTest('these keys work in every Mac app, and are not Command shortcuts')
         for key in 'dektwy':
             for name in (key, key.upper(), 'Lock-' + key.upper(), 'Lock-' + key):
                 with self.subTest(name):
@@ -61,7 +63,8 @@ class ShortcutTest(EditorTest):
         self.text = app.notepad.text_area
         self.assertEqual(app.notepad.file_menu.entrycget('New', 'accelerator'), 'Command-N')
         self.assertEqual(app.notepad.edit_menu.entrycget('Replace...', 'accelerator'), 'Option-Command-F')
-        for key in ('<Command-n>', '<Command-s>', '<Command-f>', '<Option-Command-f>'):
+        for key in ('<Command-n>', '<Command-s>', '<Command-f>', '<Option-Command-f>', '<Button-2>',
+                    '<Control-Button-1>'):
             self.assertTrue(self.text.bind(key), key)
 
 
