@@ -12,7 +12,8 @@ chmod 755 "$build"
 
 install -d "$build/DEBIAN" "$build/usr/bin"
 install -Dm644 -t "$build/usr/share/$name" notepad.py look.py printing.py settings.py textfile.py fontpicker.py \
-    tkfontchooser.py notepad-icon.png notepad-icon-48.png
+    tkfontchooser.py notepad-icon.png notepad-icon-48.png \
+    message-info.png message-warning.png message-error.png
 install -Dm644 notepad-icon.png "$build/usr/share/icons/hicolor/256x256/apps/$name.png"
 install -Dm644 notepad-icon-48.png "$build/usr/share/icons/hicolor/48x48/apps/$name.png"
 install -Dm644 packaging/$name.desktop "$build/usr/share/applications/$name.desktop"

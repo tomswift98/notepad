@@ -303,6 +303,7 @@ class SettingsTest(EditorTest):
         notepad.fnt = app.font.Font(family='Any Font', size=17, weight='bold', slant='italic')
         setup = notepad.page_setup
         setup.paper, setup.landscape, setup.header, setup.footer, setup.left = 'A5', True, '&l&f', '', 100
+        self.settle()
         self.window.geometry('640x480+50+60')
         self.settle()
 
@@ -324,6 +325,7 @@ class SettingsTest(EditorTest):
         self.assertTrue(notepad.status_bar.winfo_ismapped())
 
     def test_the_window_does_not_creep(self):
+        self.settle()
         self.window.geometry('640x480+50+60')
         self.settle()
         before = self.window.geometry()

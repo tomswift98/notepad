@@ -1,11 +1,14 @@
 """Makes the program look like classic Notepad where the system does not do so by itself."""
-from tkinter import Scrollbar, font, ttk
+import os
+from tkinter import Button, Checkbutton, Radiobutton, Scrollbar, TclError, font, ttk
 
 # the colors of the Windows Classic theme
 GRAY = '#d4d0c8'
 DARK_GRAY = '#808080'
 TROUGH = '#eae8e4'
 BLUE = '#0a246a'
+
+FOLDER = os.path.dirname(os.path.abspath(__file__))
 
 SCROLL_BAR_WIDTH = 17  # pixels at the usual 96 dots per inch, as in Windows XP
 ARROW_BORDER = 2  # pixels that a scroll bar is wider than its arrows
@@ -54,6 +57,15 @@ def use_classic_look(window):
             (part + last + 'arrow', {'side': 'bottom' if sides == 'ns' else 'right', 'sticky': ''})]})])
 
 
+    # Tk's own icons for message boxes are a light bulb and a red and white triangle
+    for name, file in (('information', 'info'), ('warning', 'warning'), ('error', 'error')):
+        try:
+            window.tk.call('::tk::icons::' + name, 'configure', '-data', '', '-file',
+                           os.path.join(FOLDER, 'message-%s.png' % file))
+        except TclError:
+            pass  # keep the ones of Tk
+
+
 def pixels(window, count):
     """Scale a number of pixels to the resolution of the screen."""
     return round(count * window.winfo_fpixels('1i') / 96)
@@ -93,6 +105,15 @@ def space_out_menu(menu, gap):
         if shortcut:
             menu.entryconfig(i, accelerator=shortcut + '    ')
 
+    # Keep the first and last label off the border, with entries that are almost flat and cannot be chosen
+    menu.edge_font = font.Font(menu, size=-1)
+    for position in (0, 'end'):
+        options = {'state': 'disabled', 'font': menu.edge_font, 'image': gap}
+        if position == 0:
+            menu.insert_command(0, **options)
+        else:
+            menu.add_command(**options)
+
 
 def divider_font(menu):
     """Return a font with lines half as tall as those of the menus."""
@@ -105,6 +126,26 @@ def divider_font(menu):
             break
         size -= 1
     return tiny
+
+
+def add_alt_key(window, widget, position, target=None):
+    """Underline a letter of a label or button, and let Alt with that letter press or focus the target."""
+    if window.tk.call('tk', 'windowingsystem') == 'aqua':
+        return  # a Mac has nothing like it, and types special characters with that key
+    target = target or widget
+    widget.config(underline=position)
+
+    def run(_):
+        target.focus_set()
+        if isinstance(target, (Button, Checkbutton, Radiobutton, ttk.Button)):
+            target.invoke()
+        elif hasattr(target, 'selection_range'):
+            target.selection_range(0, 'end')
+        return 'break'
+
+    letter = widget.cget('text')[position]
+    for key in (letter.lower(), letter.upper()):  # upper case with Caps Lock on
+        window.bind('<Alt-%s>' % key, run)
 
 
 def place_over(window, parent):

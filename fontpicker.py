@@ -188,6 +188,10 @@ class FontChooser(tkfontchooser.FontChooser):
         Button(button_frame, text='Ok', command=self.ok).grid(row=0, column=0, padx=4, sticky='ew')
         Button(button_frame, text='Cancel', command=self.quit).grid(row=0, column=1, padx=4, sticky='ew')
 
+        for label, position, box in ((self.family_label, 0, self.entry_family), (self.style_label, 7, self.list_format),
+                                     (self.size_label, 0, self.entry_size), (self.script_label, 2, self.script_box)):
+            look.add_alt_key(self, label, position, box)
+
         self.list_family.bind('<<ListboxSelect>>', self.update_entry_family)
         self.list_format.bind('<<ListboxSelect>>', self.update_entry_format)
         self.list_size.bind('<<ListboxSelect>>', self.update_entry_size, add=True)

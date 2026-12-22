@@ -61,6 +61,8 @@ git push origin v1.0
 
 [notepad-icon.png](notepad-icon.png), [notepad-icon-48.png](notepad-icon-48.png) - Primary icon files on Linux and Mac
 
+[message-info.png](message-info.png), [message-warning.png](message-warning.png), [message-error.png](message-error.png) - Icons in message boxes on Linux
+
 [transparent.ico](transparent.ico) - Transparent icon file used for popups
 
 [packaging](packaging) - Builds the programs for each system

@@ -46,6 +46,61 @@ class ClassicLookTest(EditorTest):
     def test_labels_of_menus_stay_the_same(self):
         self.assertEqual(app.notepad.edit_menu.entrycget('Go To...', 'label'), 'Go To...')
 
+    def test_menus_keep_labels_off_the_border(self):
+        self.skip_unless_linux()
+        for menu in (app.notepad.file_menu, app.notepad.format_menu, app.notepad.context_menu):
+            last = menu.index('end')
+            self.assertEqual([menu.entrycget(i, 'state') for i in (0, last)], ['disabled', 'disabled'])
+            self.assertLessEqual(menu.yposition(1) - menu.yposition(0), 6)
+
+    def test_alt_keys(self):
+        if app.notepad.is_mac:
+            self.skipTest('a Mac has none')
+        self.text.insert('1.0', 'one two One')
+        app.notepad.show_find_replace()
+        self.settle()
+        dialog = app.notepad.dialog
+        self.press('<Alt-n>', dialog.entry_find)
+        dialog.entry_find.insert(0, 'one')
+        self.press('<Alt-p>', dialog.entry_find)
+        self.assertEqual(dialog.focus_get(), dialog.entry_replace)
+        dialog.entry_replace.insert(0, 'six')
+        self.press('<Alt-C>', dialog.entry_replace)  # with Caps Lock on
+        self.assertTrue(dialog.match_case.get())
+        self.press('<Alt-a>', dialog.entry_replace)
+        self.assertEqual(self.contents(), 'six two One')
+        self.assertEqual(dialog.entry_find.get(), 'one')  # nothing was typed
+
+    def test_alt_keys_are_different_within_a_window(self):
+        def widgets(parent):
+            for child in parent.winfo_children():
+                yield child
+                yield from widgets(child)
+
+        for show in (app.notepad.show_find, app.notepad.show_find_replace, app.notepad.show_goto,
+                     app.notepad.show_page_setup, app.notepad.show_print):
+            show()
+            letters = []
+            for widget in widgets(app.notepad.dialog):
+                if 'underline' in widget.keys() and 'text' in widget.keys():
+                    position = int(str(widget.cget('underline')))
+                    if position >= 0:
+                        letters.append(widget.cget('text')[position].lower())
+            self.assertEqual(len(letters), len(set(letters)), letters)
+            self.assertTrue(letters or app.notepad.is_mac)
+
+    def test_resize_grip(self):
+        if app.notepad.is_mac:
+            self.skipTest('a Mac has none')
+        corner, end = app.notepad.grips
+        self.assertEqual((corner.winfo_ismapped(), end.winfo_ismapped()), (1, 0))
+        app.notepad.thisViewMenu.invoke('Status Bar')
+        self.window.update()
+        self.assertEqual((corner.winfo_ismapped(), end.winfo_ismapped()), (0, 1))
+        app.notepad.format_menu.invoke('Word Wrap')
+        self.window.update()
+        self.assertEqual((corner.winfo_ismapped(), end.winfo_ismapped()), (0, 0))
+
     def test_default_font(self):
         self.assertEqual(app.notepad.fnt.cget('family'), app.look.default_font_family(self.window))
         for installed, expected in ((['Menlo', 'Lucida Console'], 'Lucida Console'), (['Other'], 'Courier New')):
@@ -174,7 +229,7 @@ class EditingTest(EditorTest):
 
     def position(self):
         self.window.update()
-        return app.notepad.status_bar.cget('text').strip()
+        return app.notepad.position.cget('text').strip()
 
     def test_status_bar_follows_the_cursor(self):
         self.write('abc\ndef')

@@ -18,7 +18,7 @@ from tkinter import Frame, Text, LabelFrame, Menu, Button, Checkbutton, Radiobut
     Toplevel, messagebox, Spinbox, Listbox, StringVar, Canvas, SEL_FIRST, SEL_LAST, NORMAL, DISABLED
 from tkinter.filedialog import askopenfilename
 from tkinter.filedialog import asksaveasfilename
-from tkinter.ttk import Combobox
+from tkinter.ttk import Combobox, Sizegrip
 import fontpicker
 import look
 import printing
@@ -254,15 +254,35 @@ class Interface(Frame):
             self.text_area.config(font=self.fnt)
 
     def __build_status_bar(self):
-        self.status_bar = Label(self.master, text="Ln 1, Col 1\t", bd=1, relief=SUNKEN, anchor='e')
+        # An empty part and one with the position, which takes up the last quarter
+        self.status_bar = Frame(self.master)
+        for column, weight in ((0, 3), (1, 1)):
+            self.status_bar.grid_columnconfigure(column, weight=weight, uniform='part')
+        Label(self.status_bar, bd=1, relief=SUNKEN).grid(row=0, column=0, sticky='nsew', padx=(0, 2))
+        self.position = Label(self.status_bar, text='  Ln 1, Col 1', bd=1, relief=SUNKEN, anchor='w', width=1)
+        self.position.grid(row=0, column=1, sticky='nsew')
+
+        # For resizing the window, in the corner of the scroll bars or of the status bar. A Mac has none.
+        self.grips = []
+        if not self.is_mac:
+            corner, end = Sizegrip(self.master), Sizegrip(self.status_bar)
+            corner.grid(row=1, column=1, sticky='se')
+            end.place(relx=1, rely=1, anchor='se', x=-1, y=-1)
+            self.grips = [corner, end]
         self.toggle_status_bar()
 
     def toggle_status_bar(self):
         # Notepad has no status bar while word wrap is on
-        if self.__show_status_bar.get() and not self.word_wrap.get():
+        shown = self.__show_status_bar.get() and not self.word_wrap.get()
+        if shown:
             self.status_bar.grid(column=0, row=2, columnspan=2, sticky='sew')
         else:
             self.status_bar.grid_forget()
+        if self.grips:
+            if shown or self.word_wrap.get():
+                self.grips[0].grid_remove()
+            else:
+                self.grips[0].grid()
 
     def toggle_word_wrap(self):
         """Turn word wrap on or off, and with it the features that depend on it, as in Notepad."""
@@ -468,7 +488,7 @@ class Interface(Frame):
 
     def update_status_bar(self):
         row, col = map(int, self.text_area.index(INSERT).split('.'))
-        self.status_bar.config(text='Ln %d, Col %d\t' % (row, col + 1))
+        self.position.config(text='  Ln %d, Col %d' % (row, col + 1))
 
     def show_selection(self):
         """Highlight the selected text that is on the screen, line by line."""
@@ -776,12 +796,14 @@ class GotoWindow(Dialog):
     def __init__(self, master, **kwargs):
         Dialog.__init__(self, master, 'Go To Line', **kwargs)
 
-        Label(self, text='Line Number:').grid(row=0, column=0, sticky='nw', pady=(10, 0), padx=5)
+        label = Label(self, text='Line Number:')
+        label.grid(row=0, column=0, sticky='nw', pady=(10, 0), padx=5)
         self.entry_line = self.first_field = Entry(self, width=35)
         self.entry_line.insert(0, master.text_area.index(INSERT).split('.')[0])
         self.entry_line.selection_range(0, END)
         self.entry_line.grid(row=1, column=0, columnspan=2, sticky='new', padx=5, pady=(0, 10))
         self.entry_line.focus()
+        look.add_alt_key(self, label, 0, self.entry_line)
 
         # go to, cancel buttons
         self.button_box = Frame(self)
@@ -821,29 +843,34 @@ class SearchDialog(Dialog):
 
         self.match_case = BooleanVar(self, master.search_match_case)
 
-        Label(self, text='Find what:').grid(row=1, column=1, sticky='new', pady=(12, 10), padx=(5, 10))
+        label = Label(self, text='Find what:', anchor='w')
+        label.grid(row=1, column=1, sticky='new', pady=(12, 10), padx=(5, 10))
         # exportselection would clear the match selected in the document
         self.entry_find = self.first_field = Entry(self, width=25, exportselection=False)
         self.entry_find.insert(0, master.search_string)
         self.entry_find.selection_range(0, END)
         self.entry_find.grid(row=1, column=2, columnspan=2, sticky='new', padx=(0, 0), pady=(10, 10))
         self.entry_find.focus()
+        look.add_alt_key(self, label, 2, self.entry_find)
 
         self.button_frame = Frame(self)
         self.button_frame.grid(row=1, column=4, rowspan=4, pady=(10, 0), padx=(10, 5), sticky='ne')
-        self.main_button = self.add_button('Find Next', self.find)
+        self.main_button = self.add_button('Find Next', self.find, 0)
         self.search_buttons = [self.main_button]  # only usable when there is something to search for
 
         self.entry_find.config(validate='key', validatecommand=(self.register(self.on_edit), '%P'))
 
-    def add_button(self, text, command):
+    def add_button(self, text, command, alt_key=None):
         button = Button(self.button_frame, text=text, command=command)
         button.grid(column=0, padx=5, pady=(0, 5), sticky='new')
+        if alt_key is not None:
+            look.add_alt_key(self, button, alt_key)
         return button
 
     def add_match_case(self, row):
-        Checkbutton(self, text='Match case', variable=self.match_case).grid(
-            row=row, column=1, sticky='sw', padx=5, pady=10, columnspan=2)
+        check = Checkbutton(self, text='Match case', variable=self.match_case)
+        check.grid(row=row, column=1, sticky='sw', padx=5, pady=10, columnspan=2)
+        look.add_alt_key(self, check, 6)
 
     def on_edit(self, new_text):
         self.enable_buttons(new_text)
@@ -866,12 +893,14 @@ class FindReplaceWindow(SearchDialog):
     def __init__(self, master, **kwargs):
         SearchDialog.__init__(self, master, 'Replace', **kwargs)
 
-        Label(self, text='Replace with:').grid(row=2, column=1, sticky='new', pady=(6, 10), padx=(5, 10))
+        label = Label(self, text='Replace with:', anchor='w')
+        label.grid(row=2, column=1, sticky='new', pady=(6, 10), padx=(5, 10))
         self.entry_replace = Entry(self, width=25, exportselection=False)
         self.entry_replace.grid(row=2, column=2, columnspan=2, sticky='new', padx=(0, 0), pady=(5, 10))
+        look.add_alt_key(self, label, 2, self.entry_replace)
 
-        self.search_buttons.append(self.add_button('Replace', self.replace))
-        self.search_buttons.append(self.add_button('Replace All', self.replace_all))
+        self.search_buttons.append(self.add_button('Replace', self.replace, 0))
+        self.search_buttons.append(self.add_button('Replace All', self.replace_all, 8))
         self.add_button('Cancel', self.quit)
         self.add_match_case(row=3)
         self.enable_buttons(self.entry_find.get())
@@ -901,10 +930,12 @@ class FindWindow(SearchDialog):
         # directional radiobutton
         self.direction_box = LabelFrame(self, text='Direction')
         self.direction_box.grid(row=2, column=3, sticky='ne', pady=(0, 10))
-        Radiobutton(self.direction_box, text='Up', variable=self.direction_up,
-                    value=True).grid(row=1, column=1, padx=5)
-        Radiobutton(self.direction_box, text='Down', variable=self.direction_up,
-                    value=False).grid(row=1, column=2, padx=(0, 5))
+        up = Radiobutton(self.direction_box, text='Up', variable=self.direction_up, value=True)
+        up.grid(row=1, column=1, padx=5)
+        down = Radiobutton(self.direction_box, text='Down', variable=self.direction_up, value=False)
+        down.grid(row=1, column=2, padx=(0, 5))
+        look.add_alt_key(self, up, 0)
+        look.add_alt_key(self, down, 0)
 
         self.enable_buttons(self.entry_find.get())
 
@@ -922,37 +953,45 @@ class PageSetupWindow(Dialog):
 
         paper_box = LabelFrame(self, text='Paper', padx=8, pady=6)
         paper_box.grid(row=0, column=0, columnspan=2, sticky='nsew', padx=(10, 5), pady=(8, 4))
-        Label(paper_box, text='Size:').grid(row=0, column=0, padx=(0, 10))
+        label = Label(paper_box, text='Size:')
+        label.grid(row=0, column=0, padx=(0, 10))
         self.paper = StringVar(self, setup.paper)
         self.paper_menu = Combobox(paper_box, textvariable=self.paper, values=list(printing.PAPERS), width=30,
                                    state='readonly')
         self.paper_menu.grid(row=0, column=1)
+        look.add_alt_key(self, label, 2, self.paper_menu)
 
         orientation_box = LabelFrame(self, text='Orientation', padx=8, pady=4)
         orientation_box.grid(row=1, column=0, sticky='nsew', padx=(10, 5), pady=4)
         self.landscape = BooleanVar(self, setup.landscape)
-        Radiobutton(orientation_box, text='Portrait', variable=self.landscape, value=False).grid(sticky='w', pady=2)
-        Radiobutton(orientation_box, text='Landscape', variable=self.landscape, value=True).grid(sticky='w', pady=2)
+        for text, value in (('Portrait', False), ('Landscape', True)):
+            button = Radiobutton(orientation_box, text=text, variable=self.landscape, value=value)
+            button.grid(sticky='w', pady=2)
+            look.add_alt_key(self, button, 1)
 
         margins_box = LabelFrame(self, text='Margins (%s)' % ('inches' if setup.inches else 'millimeters'),
                                  padx=8, pady=4)
         margins_box.grid(row=1, column=1, sticky='nsew', padx=5, pady=4)
         self.margins = {}
         for i, side in enumerate(('left', 'right', 'top', 'bottom')):
-            Label(margins_box, text=side.capitalize() + ':').grid(row=i // 2, column=i % 2 * 2, sticky='w', padx=(4, 6))
+            label = Label(margins_box, text=side.capitalize() + ':')
+            label.grid(row=i // 2, column=i % 2 * 2, sticky='w', padx=(4, 6))
             self.margins[side] = Entry(margins_box, width=7)
             self.margins[side].insert(0, '%g' % round(getattr(setup, side) / self.unit, 3))
             self.margins[side].grid(row=i // 2, column=i % 2 * 2 + 1, padx=(0, 6), pady=3)
+            look.add_alt_key(self, label, 0, self.margins[side])
 
         notes = Frame(self)
         notes.grid(row=2, column=0, columnspan=2, sticky='ew', padx=(10, 5), pady=6)
         notes.grid_columnconfigure(1, weight=1)
         self.notes = {}
         for i, note in enumerate(('header', 'footer')):
-            Label(notes, text=note.capitalize() + ':').grid(row=i, column=0, sticky='w', padx=(0, 10))
+            label = Label(notes, text=note.capitalize() + ':')
+            label.grid(row=i, column=0, sticky='w', padx=(0, 10))
             self.notes[note] = Entry(notes)
             self.notes[note].insert(0, getattr(setup, note))
             self.notes[note].grid(row=i, column=1, sticky='ew', pady=3)
+            look.add_alt_key(self, label, 0, self.notes[note])
 
         preview_box = LabelFrame(self, text='Preview', padx=10, pady=6)
         preview_box.grid(row=0, column=2, rowspan=3, sticky='nsew', padx=(5, 10), pady=(8, 6))
@@ -1044,13 +1083,17 @@ class PrintWindow(Dialog):
         # On Windows, printing to a file is up to the printer
         self.to_file = BooleanVar(self, not self.printers and os.name != 'nt')
         if os.name != 'nt':
-            Checkbutton(printer_box, text='Print to file', variable=self.to_file).grid(row=1, column=0, sticky='w')
+            check = Checkbutton(printer_box, text='Print to file', variable=self.to_file)
+            check.grid(row=1, column=0, sticky='w')
+            look.add_alt_key(self, check, 9)
 
         range_box = LabelFrame(self, text='Page Range', padx=8, pady=6)
         range_box.grid(row=1, column=0, sticky='nsew', padx=(10, 5), pady=4)
         self.some_pages = BooleanVar(self, False)
-        Radiobutton(range_box, text='All', variable=self.some_pages, value=False).grid(row=0, column=0, sticky='w')
-        Radiobutton(range_box, text='Pages:', variable=self.some_pages, value=True).grid(row=1, column=0, sticky='w')
+        for row, (text, value, alt_key) in enumerate((('All', False, 1), ('Pages:', True, 2))):
+            button = Radiobutton(range_box, text=text, variable=self.some_pages, value=value)
+            button.grid(row=row, column=0, sticky='w')
+            look.add_alt_key(self, button, alt_key)
         self.pages = Entry(range_box, width=12)
         self.pages.grid(row=1, column=1, sticky='w')
         self.pages.bind('<Key>', lambda event: self.some_pages.set(True) if event.char.isdigit() else None)
@@ -1059,14 +1102,17 @@ class PrintWindow(Dialog):
 
         copies_box = LabelFrame(self, text='Copies', padx=8, pady=6)
         copies_box.grid(row=1, column=1, sticky='nsew', padx=(5, 10), pady=4)
-        Label(copies_box, text='Number of copies:').grid(row=0, column=0, padx=(0, 6))
+        label = Label(copies_box, text='Number of copies:')
+        label.grid(row=0, column=0, padx=(0, 6))
         self.copies = Spinbox(copies_box, from_=1, to=99, width=4)
         self.copies.grid(row=0, column=1)
+        look.add_alt_key(self, label, 10, self.copies)
 
         buttons = Frame(self)
         buttons.grid(row=2, column=0, columnspan=2, sticky='e', padx=10, pady=(4, 10))
         self.main_button = Button(buttons, text='Print', width=8, command=self.print)
         self.main_button.grid(row=0, column=0, padx=(0, 6))
+        look.add_alt_key(self, self.main_button, 0)
         Button(buttons, text='Cancel', width=8, command=self.quit).grid(row=0, column=1)
 
         self.first_field = self.printer_list
