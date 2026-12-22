@@ -16,8 +16,9 @@ import webbrowser
 from tkinter import Label as Lbl
 from tkinter import Toplevel, Listbox, StringVar, LabelFrame, messagebox
 from tkinter.font import families, Font
-from tkinter.ttk import Frame, Label, Button, Scrollbar, Style, Entry, Combobox
+from tkinter.ttk import Frame, Label, Button, Style, Entry, Combobox
 
+import look
 import tkfontchooser  # file taken 11/4/2019
 
 
@@ -25,6 +26,7 @@ class FontChooser(tkfontchooser.FontChooser):
     def __init__(self, master, font_dict=None, text='AaBbYyZz', title='Font', **kwargs):
 
         Toplevel.__init__(self, master, **kwargs)
+        self.withdraw()  # until it is complete and in its place
         self.title(title)
 
         self.transient(self.master)
@@ -99,12 +101,9 @@ class FontChooser(tkfontchooser.FontChooser):
                                    exportselection=False,
                                    width=12,
                                    height=6)
-        self.scroll_family = Scrollbar(self, orient='vertical',
-                                       command=self.list_family.yview)
-        self.scroll_size = Scrollbar(self, orient='vertical',
-                                     command=self.list_size.yview)
-        self.scroll_format = Scrollbar(self, orient='vertical',
-                                       command=self.list_format.yview)
+        self.scroll_family = look.scroll_bar(self, orient='vertical', command=self.list_family.yview)
+        self.scroll_size = look.scroll_bar(self, orient='vertical', command=self.list_size.yview)
+        self.scroll_format = look.scroll_bar(self, orient='vertical', command=self.list_format.yview)
         self.family_label = Label(self, text='Font:')
         self.style_label = Label(self, text='Font style:')
         self.size_label = Label(self, text='Size:')
@@ -189,6 +188,10 @@ class FontChooser(tkfontchooser.FontChooser):
         Button(button_frame, text='Ok', command=self.ok).grid(row=0, column=0, padx=4, sticky='ew')
         Button(button_frame, text='Cancel', command=self.quit).grid(row=0, column=1, padx=4, sticky='ew')
 
+        for label, position, box in ((self.family_label, 0, self.entry_family), (self.style_label, 7, self.list_format),
+                                     (self.size_label, 0, self.entry_size), (self.script_label, 2, self.script_box)):
+            look.add_alt_key(self, label, position, box)
+
         self.list_family.bind('<<ListboxSelect>>', self.update_entry_family)
         self.list_format.bind('<<ListboxSelect>>', self.update_entry_format)
         self.list_size.bind('<<ListboxSelect>>', self.update_entry_size, add=True)
@@ -206,6 +209,7 @@ class FontChooser(tkfontchooser.FontChooser):
         self.bind('<KP_Enter>', self.on_enter)
         self.bind('<Escape>', lambda _: self.quit())
 
+        look.place_over(self, self.master)
         self.wait_visibility(self)
         self.grab_set()
         self.entry_family.focus_set()
@@ -278,7 +282,7 @@ def search_fonts(*_):
     webbrowser.open(url, 2)
 
 
-def ask_font(master=None, text='aBbYyZz', title='Font', **font_args):
+def ask_font(master=None, text='AaBbYyZz', title='Font', **font_args):
     chooser = FontChooser(master, font_args, text, title)
     chooser.wait_window(chooser)
     return chooser.get_res()

@@ -13,12 +13,14 @@ import locale
 import webbrowser
 from urllib.parse import quote_plus
 from datetime import datetime
-from tkinter import Frame, Text, LabelFrame, Scrollbar, Menu, Button, Checkbutton, Radiobutton, Label, Entry, font, \
+from tkinter import Frame, Text, LabelFrame, Menu, Button, Checkbutton, Radiobutton, Label, Entry, font, \
     BooleanVar, IntVar, PhotoImage, TclError, Tk, HORIZONTAL, VERTICAL, WORD, SUNKEN, INSERT, NONE, END, \
-    Toplevel, messagebox, Spinbox, Listbox, OptionMenu, StringVar, Canvas, SEL_FIRST, SEL_LAST, NORMAL, DISABLED
+    Toplevel, messagebox, Spinbox, Listbox, StringVar, Canvas, SEL_FIRST, SEL_LAST, NORMAL, DISABLED
 from tkinter.filedialog import askopenfilename
 from tkinter.filedialog import asksaveasfilename
+from tkinter.ttk import Combobox, Sizegrip
 import fontpicker
+import look
 import printing
 import settings
 import textfile
@@ -28,6 +30,7 @@ FOLDER = os.path.dirname(os.path.abspath(__file__))
 
 class Interface(Frame):
     def __init__(self, master=None, *_):
+        look.use_classic_look(master)
         Frame.__init__(self, master)
         self.master = master
 
@@ -36,7 +39,7 @@ class Interface(Frame):
         self.word_wrap.set(False)
         self.__show_status_bar = BooleanVar()
         self.__show_status_bar.set(False)
-        self.fnt = font.Font(family="Courier New", size=10)
+        self.fnt = font.Font(family=look.default_font_family(self), size=10)
         self.is_mac = self.tk.call('tk', 'windowingsystem') == 'aqua'
 
         # last search, shared by Find, Replace and F3
@@ -58,6 +61,7 @@ class Interface(Frame):
         self.toggle_word_wrap()
         self.restore_window()
         self.__build_context_menu()
+        self.can_drop = self.__accept_dropped_files()
 
         self.mark_saved()
 
@@ -67,8 +71,8 @@ class Interface(Frame):
         self.__init_selection()
 
         # To add scrollbar
-        self.scroll_bar_x = Scrollbar(self.master, orient=HORIZONTAL)
-        self.scroll_bar_y = Scrollbar(self.master, orient=VERTICAL)
+        self.scroll_bar_x = look.scroll_bar(self.master, orient=HORIZONTAL)
+        self.scroll_bar_y = look.scroll_bar(self.master, orient=VERTICAL)
 
         try:
             if os.name == 'nt':
@@ -122,6 +126,24 @@ class Interface(Frame):
         text_area.tag_raise('highlight', 'sel')
         self.refresh_id = None
         self.shown_selection = ()
+
+    def __accept_dropped_files(self):
+        """Open files that are dropped on the window. Return whether this system can do that."""
+        if not load_tkdnd(self.master):
+            log.info('drag and drop is off, because tkdnd is not installed')
+            return False
+        call = self.tk.call
+        call('tkdnd::drop_target', 'register', self.master, 'DND_Files')
+        call('bind', self.master, '<<Drop:DND_Files>>', self.register(self.on_drop) + ' %D')
+        return True
+
+    def on_drop(self, names):
+        if self.tk.call('grab', 'current'):
+            return 'refuse_drop'  # a question or the Save As window has to be answered first
+        paths = [repair_name(path) for path in self.tk.splitlist(names)]
+        # The other program waits until this returns, so any question has to come later
+        self.after(1, lambda: open_documents(*paths))
+        return 'copy'  # never "move", or the other program may delete the file
 
     def __build_menu_bar(self):
         # main and submenus
@@ -186,6 +208,11 @@ class Interface(Frame):
         self.help_menu.add_separator()
         self.help_menu.add_command(label='About Notepad', underline=0, command=show_about)
 
+        if look.is_x11(self):
+            self.menu_bar.config(borderwidth=0)
+            self.menu_gap = PhotoImage(master=self, width=look.pixels(self, 16), height=1)
+            for menu in (self.file_menu, self.edit_menu, self.format_menu, self.thisViewMenu, self.help_menu):
+                look.space_out_menu(menu, self.menu_gap)
         self.master.config(menu=self.menu_bar)
 
     def __build_context_menu(self):
@@ -204,13 +231,16 @@ class Interface(Frame):
         menu.add_separator()
         menu.add_command(label='Search with Bing...', underline=0, accelerator=self.shortcut_label('B'),
                          command=self.search_selected_text)
+        if look.is_x11(self):
+            look.space_out_menu(menu, self.menu_gap)
 
     def show_context_menu(self, event):
         self.gray_out(self.context_menu)
         self.context_menu.tk_popup(event.x_root, event.y_root)
 
     def set_font(self):
-        fnt = fontpicker.ask_font(family=self.fnt.actual(option='family'),
+        fnt = fontpicker.ask_font(self.master,
+                                  family=self.fnt.actual(option='family'),
                                   size=self.fnt.cget('size'),
                                   weight=self.fnt.cget('weight'),
                                   slant=self.fnt.cget('slant'))
@@ -224,15 +254,35 @@ class Interface(Frame):
             self.text_area.config(font=self.fnt)
 
     def __build_status_bar(self):
-        self.status_bar = Label(self.master, text="Ln 1, Col 1\t", bd=1, relief=SUNKEN, anchor='e')
+        # An empty part and one with the position, which takes up the last quarter
+        self.status_bar = Frame(self.master)
+        for column, weight in ((0, 3), (1, 1)):
+            self.status_bar.grid_columnconfigure(column, weight=weight, uniform='part')
+        Label(self.status_bar, bd=1, relief=SUNKEN).grid(row=0, column=0, sticky='nsew', padx=(0, 2))
+        self.position = Label(self.status_bar, text='  Ln 1, Col 1', bd=1, relief=SUNKEN, anchor='w', width=1)
+        self.position.grid(row=0, column=1, sticky='nsew')
+
+        # For resizing the window, in the corner of the scroll bars or of the status bar. A Mac has none.
+        self.grips = []
+        if not self.is_mac:
+            corner, end = Sizegrip(self.master), Sizegrip(self.status_bar)
+            corner.grid(row=1, column=1, sticky='se')
+            end.place(relx=1, rely=1, anchor='se', x=-1, y=-1)
+            self.grips = [corner, end]
         self.toggle_status_bar()
 
     def toggle_status_bar(self):
         # Notepad has no status bar while word wrap is on
-        if self.__show_status_bar.get() and not self.word_wrap.get():
+        shown = self.__show_status_bar.get() and not self.word_wrap.get()
+        if shown:
             self.status_bar.grid(column=0, row=2, columnspan=2, sticky='sew')
         else:
             self.status_bar.grid_forget()
+        if self.grips:
+            if shown or self.word_wrap.get():
+                self.grips[0].grid_remove()
+            else:
+                self.grips[0].grid()
 
     def toggle_word_wrap(self):
         """Turn word wrap on or off, and with it the features that depend on it, as in Notepad."""
@@ -438,7 +488,7 @@ class Interface(Frame):
 
     def update_status_bar(self):
         row, col = map(int, self.text_area.index(INSERT).split('.'))
-        self.status_bar.config(text='Ln %d, Col %d\t' % (row, col + 1))
+        self.position.config(text='  Ln %d, Col %d' % (row, col + 1))
 
     def show_selection(self):
         """Highlight the selected text that is on the screen, line by line."""
@@ -555,6 +605,8 @@ class Interface(Frame):
                 return
             self.dialog.quit()
         self.dialog = window_class(master=self)
+        look.place_over(self.dialog, self.master)
+        self.dialog.first_field.focus()
 
     @staticmethod
     def get_help():
@@ -711,6 +763,7 @@ class Dialog(Toplevel):
 
     def __init__(self, master, title, **kwargs):
         Toplevel.__init__(self, master, **kwargs)
+        self.withdraw()  # until it is complete and in its place, see show_dialog
 
         self.master = master
         self.first_field = None  # set by subclasses
@@ -743,12 +796,14 @@ class GotoWindow(Dialog):
     def __init__(self, master, **kwargs):
         Dialog.__init__(self, master, 'Go To Line', **kwargs)
 
-        Label(self, text='Line Number:').grid(row=0, column=0, sticky='nw', pady=(10, 0), padx=5)
+        label = Label(self, text='Line Number:')
+        label.grid(row=0, column=0, sticky='nw', pady=(10, 0), padx=5)
         self.entry_line = self.first_field = Entry(self, width=35)
         self.entry_line.insert(0, master.text_area.index(INSERT).split('.')[0])
         self.entry_line.selection_range(0, END)
         self.entry_line.grid(row=1, column=0, columnspan=2, sticky='new', padx=5, pady=(0, 10))
         self.entry_line.focus()
+        look.add_alt_key(self, label, 0, self.entry_line)
 
         # go to, cancel buttons
         self.button_box = Frame(self)
@@ -788,29 +843,34 @@ class SearchDialog(Dialog):
 
         self.match_case = BooleanVar(self, master.search_match_case)
 
-        Label(self, text='Find what:').grid(row=1, column=1, sticky='new', pady=(12, 10), padx=(5, 10))
+        label = Label(self, text='Find what:', anchor='w')
+        label.grid(row=1, column=1, sticky='new', pady=(12, 10), padx=(5, 10))
         # exportselection would clear the match selected in the document
         self.entry_find = self.first_field = Entry(self, width=25, exportselection=False)
         self.entry_find.insert(0, master.search_string)
         self.entry_find.selection_range(0, END)
         self.entry_find.grid(row=1, column=2, columnspan=2, sticky='new', padx=(0, 0), pady=(10, 10))
         self.entry_find.focus()
+        look.add_alt_key(self, label, 2, self.entry_find)
 
         self.button_frame = Frame(self)
         self.button_frame.grid(row=1, column=4, rowspan=4, pady=(10, 0), padx=(10, 5), sticky='ne')
-        self.main_button = self.add_button('Find Next', self.find)
+        self.main_button = self.add_button('Find Next', self.find, 0)
         self.search_buttons = [self.main_button]  # only usable when there is something to search for
 
         self.entry_find.config(validate='key', validatecommand=(self.register(self.on_edit), '%P'))
 
-    def add_button(self, text, command):
+    def add_button(self, text, command, alt_key=None):
         button = Button(self.button_frame, text=text, command=command)
         button.grid(column=0, padx=5, pady=(0, 5), sticky='new')
+        if alt_key is not None:
+            look.add_alt_key(self, button, alt_key)
         return button
 
     def add_match_case(self, row):
-        Checkbutton(self, text='Match case', variable=self.match_case).grid(
-            row=row, column=1, sticky='sw', padx=5, pady=10, columnspan=2)
+        check = Checkbutton(self, text='Match case', variable=self.match_case)
+        check.grid(row=row, column=1, sticky='sw', padx=5, pady=10, columnspan=2)
+        look.add_alt_key(self, check, 6)
 
     def on_edit(self, new_text):
         self.enable_buttons(new_text)
@@ -833,12 +893,14 @@ class FindReplaceWindow(SearchDialog):
     def __init__(self, master, **kwargs):
         SearchDialog.__init__(self, master, 'Replace', **kwargs)
 
-        Label(self, text='Replace with:').grid(row=2, column=1, sticky='new', pady=(6, 10), padx=(5, 10))
+        label = Label(self, text='Replace with:', anchor='w')
+        label.grid(row=2, column=1, sticky='new', pady=(6, 10), padx=(5, 10))
         self.entry_replace = Entry(self, width=25, exportselection=False)
         self.entry_replace.grid(row=2, column=2, columnspan=2, sticky='new', padx=(0, 0), pady=(5, 10))
+        look.add_alt_key(self, label, 2, self.entry_replace)
 
-        self.search_buttons.append(self.add_button('Replace', self.replace))
-        self.search_buttons.append(self.add_button('Replace All', self.replace_all))
+        self.search_buttons.append(self.add_button('Replace', self.replace, 0))
+        self.search_buttons.append(self.add_button('Replace All', self.replace_all, 8))
         self.add_button('Cancel', self.quit)
         self.add_match_case(row=3)
         self.enable_buttons(self.entry_find.get())
@@ -868,10 +930,12 @@ class FindWindow(SearchDialog):
         # directional radiobutton
         self.direction_box = LabelFrame(self, text='Direction')
         self.direction_box.grid(row=2, column=3, sticky='ne', pady=(0, 10))
-        Radiobutton(self.direction_box, text='Up', variable=self.direction_up,
-                    value=True).grid(row=1, column=1, padx=5)
-        Radiobutton(self.direction_box, text='Down', variable=self.direction_up,
-                    value=False).grid(row=1, column=2, padx=(0, 5))
+        up = Radiobutton(self.direction_box, text='Up', variable=self.direction_up, value=True)
+        up.grid(row=1, column=1, padx=5)
+        down = Radiobutton(self.direction_box, text='Down', variable=self.direction_up, value=False)
+        down.grid(row=1, column=2, padx=(0, 5))
+        look.add_alt_key(self, up, 0)
+        look.add_alt_key(self, down, 0)
 
         self.enable_buttons(self.entry_find.get())
 
@@ -889,37 +953,45 @@ class PageSetupWindow(Dialog):
 
         paper_box = LabelFrame(self, text='Paper', padx=8, pady=6)
         paper_box.grid(row=0, column=0, columnspan=2, sticky='nsew', padx=(10, 5), pady=(8, 4))
-        Label(paper_box, text='Size:').grid(row=0, column=0, padx=(0, 10))
+        label = Label(paper_box, text='Size:')
+        label.grid(row=0, column=0, padx=(0, 10))
         self.paper = StringVar(self, setup.paper)
-        self.paper_menu = OptionMenu(paper_box, self.paper, *printing.PAPERS)
-        self.paper_menu.config(width=24, anchor='w')
+        self.paper_menu = Combobox(paper_box, textvariable=self.paper, values=list(printing.PAPERS), width=30,
+                                   state='readonly')
         self.paper_menu.grid(row=0, column=1)
+        look.add_alt_key(self, label, 2, self.paper_menu)
 
         orientation_box = LabelFrame(self, text='Orientation', padx=8, pady=4)
         orientation_box.grid(row=1, column=0, sticky='nsew', padx=(10, 5), pady=4)
         self.landscape = BooleanVar(self, setup.landscape)
-        Radiobutton(orientation_box, text='Portrait', variable=self.landscape, value=False).grid(sticky='w', pady=2)
-        Radiobutton(orientation_box, text='Landscape', variable=self.landscape, value=True).grid(sticky='w', pady=2)
+        for text, value in (('Portrait', False), ('Landscape', True)):
+            button = Radiobutton(orientation_box, text=text, variable=self.landscape, value=value)
+            button.grid(sticky='w', pady=2)
+            look.add_alt_key(self, button, 1)
 
         margins_box = LabelFrame(self, text='Margins (%s)' % ('inches' if setup.inches else 'millimeters'),
                                  padx=8, pady=4)
         margins_box.grid(row=1, column=1, sticky='nsew', padx=5, pady=4)
         self.margins = {}
         for i, side in enumerate(('left', 'right', 'top', 'bottom')):
-            Label(margins_box, text=side.capitalize() + ':').grid(row=i // 2, column=i % 2 * 2, sticky='w', padx=(4, 6))
+            label = Label(margins_box, text=side.capitalize() + ':')
+            label.grid(row=i // 2, column=i % 2 * 2, sticky='w', padx=(4, 6))
             self.margins[side] = Entry(margins_box, width=7)
             self.margins[side].insert(0, '%g' % round(getattr(setup, side) / self.unit, 3))
             self.margins[side].grid(row=i // 2, column=i % 2 * 2 + 1, padx=(0, 6), pady=3)
+            look.add_alt_key(self, label, 0, self.margins[side])
 
         notes = Frame(self)
         notes.grid(row=2, column=0, columnspan=2, sticky='ew', padx=(10, 5), pady=6)
         notes.grid_columnconfigure(1, weight=1)
         self.notes = {}
         for i, note in enumerate(('header', 'footer')):
-            Label(notes, text=note.capitalize() + ':').grid(row=i, column=0, sticky='w', padx=(0, 10))
+            label = Label(notes, text=note.capitalize() + ':')
+            label.grid(row=i, column=0, sticky='w', padx=(0, 10))
             self.notes[note] = Entry(notes)
             self.notes[note].insert(0, getattr(setup, note))
             self.notes[note].grid(row=i, column=1, sticky='ew', pady=3)
+            look.add_alt_key(self, label, 0, self.notes[note])
 
         preview_box = LabelFrame(self, text='Preview', padx=10, pady=6)
         preview_box.grid(row=0, column=2, rowspan=3, sticky='nsew', padx=(5, 10), pady=(8, 6))
@@ -999,7 +1071,7 @@ class PrintWindow(Dialog):
         self.printer_list = Listbox(printer_box, width=58, height=5, exportselection=False)
         self.printer_list.insert(END, *self.printers)
         self.printer_list.grid(row=0, column=0, sticky='nsew')
-        scroll_bar = Scrollbar(printer_box, orient=VERTICAL, command=self.printer_list.yview)
+        scroll_bar = look.scroll_bar(printer_box, orient=VERTICAL, command=self.printer_list.yview)
         scroll_bar.grid(row=0, column=1, sticky='ns')
         self.printer_list.config(yscrollcommand=scroll_bar.set)
         if self.printers:
@@ -1011,13 +1083,17 @@ class PrintWindow(Dialog):
         # On Windows, printing to a file is up to the printer
         self.to_file = BooleanVar(self, not self.printers and os.name != 'nt')
         if os.name != 'nt':
-            Checkbutton(printer_box, text='Print to file', variable=self.to_file).grid(row=1, column=0, sticky='w')
+            check = Checkbutton(printer_box, text='Print to file', variable=self.to_file)
+            check.grid(row=1, column=0, sticky='w')
+            look.add_alt_key(self, check, 9)
 
         range_box = LabelFrame(self, text='Page Range', padx=8, pady=6)
         range_box.grid(row=1, column=0, sticky='nsew', padx=(10, 5), pady=4)
         self.some_pages = BooleanVar(self, False)
-        Radiobutton(range_box, text='All', variable=self.some_pages, value=False).grid(row=0, column=0, sticky='w')
-        Radiobutton(range_box, text='Pages:', variable=self.some_pages, value=True).grid(row=1, column=0, sticky='w')
+        for row, (text, value, alt_key) in enumerate((('All', False, 1), ('Pages:', True, 2))):
+            button = Radiobutton(range_box, text=text, variable=self.some_pages, value=value)
+            button.grid(row=row, column=0, sticky='w')
+            look.add_alt_key(self, button, alt_key)
         self.pages = Entry(range_box, width=12)
         self.pages.grid(row=1, column=1, sticky='w')
         self.pages.bind('<Key>', lambda event: self.some_pages.set(True) if event.char.isdigit() else None)
@@ -1026,14 +1102,17 @@ class PrintWindow(Dialog):
 
         copies_box = LabelFrame(self, text='Copies', padx=8, pady=6)
         copies_box.grid(row=1, column=1, sticky='nsew', padx=(5, 10), pady=4)
-        Label(copies_box, text='Number of copies:').grid(row=0, column=0, padx=(0, 6))
+        label = Label(copies_box, text='Number of copies:')
+        label.grid(row=0, column=0, padx=(0, 6))
         self.copies = Spinbox(copies_box, from_=1, to=99, width=4)
         self.copies.grid(row=0, column=1)
+        look.add_alt_key(self, label, 10, self.copies)
 
         buttons = Frame(self)
         buttons.grid(row=2, column=0, columnspan=2, sticky='e', padx=10, pady=(4, 10))
         self.main_button = Button(buttons, text='Print', width=8, command=self.print)
         self.main_button.grid(row=0, column=0, padx=(0, 6))
+        look.add_alt_key(self, self.main_button, 0)
         Button(buttons, text='Cancel', width=8, command=self.quit).grid(row=0, column=1)
 
         self.first_field = self.printer_list
@@ -1077,6 +1156,8 @@ class PrintWindow(Dialog):
             messagebox.showinfo('Print', 'Before you can print, you need to install and select a printer.', parent=self)
             return
 
+        if not confirm_lost_characters(details[0], self):
+            return
         self.config(cursor='watch')
         self.update_idletasks()
         try:
@@ -1127,7 +1208,7 @@ def open_file(*_):
 
 
 def open_documents(*paths):
-    """Open the first of the files that a Mac hands over. There is only one window."""
+    """Open the first of the files dropped on the window, or handed over by a Mac. There is only one window."""
     if paths and confirm_close():
         open_path(paths[0])
 
@@ -1137,14 +1218,10 @@ def open_path(path):
     global FILE, LINE_ENDING, ENCODING
 
     # Read everything before touching the current document, so a failure leaves it as it was
-    try:
-        log.info("attempting to open file " + path)
-        with open(path, 'rb') as f:
-            text, encoding = textfile.decode(f.read())
-    except (OSError, UnicodeError) as error:
-        log.error('unable to open %s: %s', path, error)
-        messagebox.showerror('Notepad', 'Unable to open this file:\n' + path + '\n\n' + str(error))
+    contents = read_file(path)
+    if contents is None:
         return False
+    text, encoding = contents
 
     FILE = path
     ENCODING = encoding
@@ -1159,12 +1236,59 @@ def open_path(path):
     return True
 
 
-def open_from_command_line(words):
-    """Open the file named when starting Notepad. Return False to not start after all."""
-    # Like Notepad, take everything as one name, and fill in .txt
+def read_file(path):
+    """Return the text and encoding of a file, or None after telling the user what is wrong."""
+    try:
+        log.info("attempting to open file " + path)
+        with open(path, 'rb') as f:
+            return textfile.decode(f.read())
+    except (OSError, UnicodeError) as error:
+        log.error('unable to open %s: %s', path, error)
+        messagebox.showerror('Notepad', 'Unable to open this file:\n' + path + '\n\n' + str(error))
+        return None
+
+
+def command_line_path(words):
+    """Like Notepad, take everything as one name, and fill in .txt"""
     path = os.path.abspath(' '.join(words))
     if not os.path.exists(path) and not os.path.splitext(path)[1]:
         path += '.txt'
+    return path
+
+
+def confirm_lost_characters(text, parent):
+    """Return whether to print, after asking if some characters cannot be printed."""
+    return not printing.loses_characters(text) or messagebox.askokcancel(
+        'Notepad', 'Some characters in this text cannot be printed on this system. If you go on, they are printed as '
+                   'question marks.\n\nThe text itself does not change.', icon='warning', parent=parent)
+
+
+def print_from_command_line(words):
+    """Print a file on the default printer, for notepad /p file.txt. Return whether that worked."""
+    path = command_line_path(words)
+    contents = read_file(path)
+    if contents is None:
+        return False
+    text, _ = textfile.split_line_ending(contents[0])
+
+    printer = printing.printers()[1]
+    if printer is None:
+        messagebox.showinfo('Notepad', 'Before you can print, you need to install a printer and make it the default.')
+        return False
+    if not confirm_lost_characters(text, notepad):
+        return False
+    try:
+        printing.print_text(printer, 1, text, os.path.basename(path), notepad.page_setup, notepad.print_font(), 1, None)
+    except (printing.PrintError, OSError) as error:
+        log.error('unable to print: %s', error)
+        messagebox.showerror('Notepad', 'Unable to print.\n\n%s' % error)
+        return False
+    return True
+
+
+def open_from_command_line(words):
+    """Open the file named when starting Notepad. Return False to not start after all."""
+    path = command_line_path(words)
     if os.path.exists(path):
         open_path(path)
         return True
@@ -1296,6 +1420,33 @@ def write_file(path, encoding):
     return True
 
 
+def repair_name(path):
+    """Old versions of tkdnd on Linux garble the accents in a file name. Undo that."""
+    if not os.path.exists(path):
+        try:
+            repaired = path.encode('latin-1').decode('utf-8')
+        except UnicodeError:
+            return path
+        if os.path.exists(repaired):
+            return repaired
+    return path
+
+
+def load_tkdnd(window):
+    """Load the Tk extension for drag and drop. Return whether it is there, because Notepad works without it."""
+    try:
+        from tkinterdnd2 import TkinterDnD  # from pip, and in the packaged programs
+        TkinterDnD._require(window)
+        return True
+    except (ImportError, RuntimeError):
+        pass
+    try:
+        window.tk.call('package', 'require', 'tkdnd')  # from a Linux package
+        return True
+    except TclError:
+        return False
+
+
 def system_language():
     """Return something like 'en_US', or '' if it is not known."""
     for name in ('LC_ALL', 'LC_PAPER', 'LANG'):
@@ -1331,10 +1482,17 @@ def main():
     log.basicConfig(level=log.INFO)
     window = Tk(className='Notepad')  # the name that a Linux desktop knows the program by
     window.geometry("800x600")
+    words = sys.argv[1:]
+    if len(words) > 1 and words[0].lower() == '/p':
+        window.withdraw()
+        notepad = Interface(window)
+        printed = print_from_command_line(words[1:])
+        window.destroy()
+        sys.exit(0 if printed else 1)
     notepad = Interface(window)
-    if len(sys.argv) > 1:
+    if words:
         window.update()  # show the window first, behind any question about the file
-        if not open_from_command_line(sys.argv[1:]):
+        if not open_from_command_line(words):
             window.destroy()
             return
     notepad.run()

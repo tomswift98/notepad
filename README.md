@@ -22,7 +22,11 @@ Requires Python 3 and Tkinter.
 ```bash
 python notepad.py
 python notepad.py file.txt
+python notepad.py /p file.txt
 ``` 
+The last one prints the file on the default printer without opening a window.
+
+To open files by dropping them on the window, install `tkdnd` from your Linux system, or run `pip install tkinterdnd2`. Everything else works without it. The downloads above include it, except the `.deb`, which recommends it.
 
 ## Contributing
 Users are encouraged to open any issues found with the program.
@@ -41,6 +45,8 @@ git push origin v1.0
 ## Files
 [notepad.py](notepad.py) - Main program, execute this to start
 
+[look.py](look.py) - Colors, scroll bars and window positions like those of old Notepad
+
 [printing.py](printing.py) - Page layout and printing on Linux, Mac and Windows
 
 [settings.py](settings.py) - Remembers settings between sessions
@@ -55,6 +61,8 @@ git push origin v1.0
 
 [notepad-icon.png](notepad-icon.png), [notepad-icon-48.png](notepad-icon-48.png) - Primary icon files on Linux and Mac
 
+[message-info.png](message-info.png), [message-warning.png](message-warning.png), [message-error.png](message-error.png) - Icons in message boxes on Linux
+
 [transparent.ico](transparent.ico) - Transparent icon file used for popups
 
 [packaging](packaging) - Builds the programs for each system
@@ -62,9 +70,9 @@ git push origin v1.0
 [test.txt](test.txt) - Some text used to test file open/save/save as features
 
 ## Acknowledgement
-[Richard Brodie](https://en.wikipedia.org/wiki/Richard_Brodie_(programmer)/) - Original Microsoft Notepad author
+[Richard Brodie](https://en.wikipedia.org/wiki/Richard_Brodie_(programmer)) - Original Microsoft Notepad author
 
-[j4321](www.github.com/j4321/) - Author of tkFontChooser
+[j4321](https://www.github.com/j4321/) - Author of tkFontChooser
 
 [MrinalVerma](https://www.geeksforgeeks.org/make-notepad-using-tkinter/) - Author of educational article on using tkinter to create a simple text editor
 
@@ -72,6 +80,7 @@ git push origin v1.0
 | Files | License |
 | --- | --- |
 | [tkfontchooser.py](tkfontchooser.py), [fontpicker.py](fontpicker.py) | [GPL v3](LICENSE-GPL-3.0) or later |
-| [notepad.py](notepad.py), [printing.py](printing.py), [settings.py](settings.py), [textfile.py](textfile.py) and [tests](tests) | [GLWT](LICENSE), or GPL v3 or later. |
+| [tkinterdnd2 and tkdnd](packaging/LICENSE-tkdnd), included in the downloads for drag and drop | MIT and Tcl license |
+| [notepad.py](notepad.py), [look.py](look.py), [printing.py](printing.py), [settings.py](settings.py), [textfile.py](textfile.py) and [tests](tests) | [GLWT](LICENSE), or GPL v3 or later. |
 
 The Font dialog is based on j4321's GPL code and the editor imports it, so the complete program is distributed under GPL v3 or later. If you only want the editor code, without the Font dialog, take it under GLWT.

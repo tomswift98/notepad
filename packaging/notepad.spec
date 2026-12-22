@@ -3,6 +3,8 @@
 import os
 import sys
 
+import tkinterdnd2  # noqa: F401, stop here if it is missing, rather than leave out drag and drop
+
 root = os.path.dirname(SPECPATH)
 version = os.environ.get('VERSION', '0.0.0')
 
@@ -11,11 +13,12 @@ def files(*names):
     return [(os.path.join(root, name), '.') for name in names]
 
 
-data = files('LICENSE', 'LICENSE-GPL-3.0')
+data = files('LICENSE', 'LICENSE-GPL-3.0', 'packaging/LICENSE-tkdnd')
 if sys.platform == 'win32':
     data += files('notepad.ico', 'transparent.ico')
 else:
-    data += files('notepad-icon.png', 'notepad-icon-48.png')
+    data += files('notepad-icon.png', 'notepad-icon-48.png', 'message-info.png', 'message-warning.png',
+                  'message-error.png')
 
 a = Analysis([os.path.join(root, 'packaging', 'start.py')], pathex=[root], datas=data,
              excludes=['PIL', 'numpy', 'unittest', 'pydoc', 'test'])

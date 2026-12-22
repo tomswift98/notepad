@@ -267,8 +267,142 @@ class PangoPdf:
             raise PrintError('Unable to write the pages to a file.')
 
 
+# A Mac has Core Text, which also finds other fonts for characters that the chosen one does not have
+
+class CoreTextPdf:
+    """Writes a PDF file with the text engine of a Mac."""
+
+    LIBRARY = '/System/Library/Frameworks/{0}.framework/{0}'
+    ITALIC, BOLD = 1, 2
+    UTF_8 = 0x08000100
+
+    def __init__(self, path, size, font):
+        self.load_libraries()
+        self.path = path
+        self.page_height = size[1]
+        self.font = self.make_font(font)
+        self.ascent = self.text.CTFontGetAscent(self.font)
+        self.line_height = (self.ascent + self.text.CTFontGetDescent(self.font)
+                            + self.text.CTFontGetLeading(self.font))
+        self.attributes = self.dictionary('kCTFontAttributeName', self.font)
+
+        # Collect the file in memory, and let Python write it, which says so if that fails
+        self.data = self.core.CFDataCreateMutable(None, 0)
+        consumer = self.graphics.CGDataConsumerCreateWithCFData(self.data)
+        self.context = self.graphics.CGPDFContextCreate(consumer, (ctypes.c_double * 4)(0, 0, *size), None)
+        self.graphics.CGDataConsumerRelease(consumer)
+
+    @classmethod
+    def load_libraries(cls):
+        """Raise OSError if this system does not have them."""
+        if hasattr(cls, 'core'):
+            return
+        pointer, number, integer, unsigned = ctypes.c_void_p, ctypes.c_double, ctypes.c_long, ctypes.c_uint32
+        core, graphics, text = (ctypes.CDLL(cls.LIBRARY.format(name))
+                                for name in ('CoreFoundation', 'CoreGraphics', 'CoreText'))
+
+        for library, name, result, arguments in (
+                (core, 'CFRelease', None, (pointer,)),
+                (core, 'CFStringCreateWithBytes', pointer,
+                 (pointer, ctypes.c_char_p, integer, unsigned, ctypes.c_ubyte)),
+                (core, 'CFDictionaryCreate', pointer, (pointer, pointer, pointer, integer, pointer, pointer)),
+                (core, 'CFAttributedStringCreate', pointer, (pointer, pointer, pointer)),
+                (core, 'CFDataCreateMutable', pointer, (pointer, integer)),
+                (core, 'CFDataGetLength', integer, (pointer,)),
+                (core, 'CFDataGetBytePtr', pointer, (pointer,)),
+                (graphics, 'CGDataConsumerCreateWithCFData', pointer, (pointer,)),
+                (graphics, 'CGDataConsumerRelease', None, (pointer,)),
+                (graphics, 'CGPDFContextCreate', pointer, (pointer, pointer, pointer)),
+                (graphics, 'CGPDFContextBeginPage', None, (pointer, pointer)),
+                (graphics, 'CGPDFContextEndPage', None, (pointer,)),
+                (graphics, 'CGPDFContextClose', None, (pointer,)),
+                (graphics, 'CGContextSetTextPosition', None, (pointer, number, number)),
+                (graphics, 'CGContextRelease', None, (pointer,)),
+                (text, 'CTFontDescriptorCreateWithAttributes', pointer, (pointer,)),
+                (text, 'CTFontCreateWithFontDescriptor', pointer, (pointer, number, pointer)),
+                (text, 'CTFontCreateCopyWithSymbolicTraits', pointer, (pointer, number, pointer, unsigned, unsigned)),
+                (text, 'CTFontGetAscent', number, (pointer,)),
+                (text, 'CTFontGetDescent', number, (pointer,)),
+                (text, 'CTFontGetLeading', number, (pointer,)),
+                (text, 'CTLineCreateWithAttributedString', pointer, (pointer,)),
+                (text, 'CTLineGetTypographicBounds', number, (pointer, pointer, pointer, pointer)),
+                (text, 'CTLineDraw', None, (pointer, pointer))):
+            function = getattr(library, name)
+            function.restype = result
+            function.argtypes = arguments
+        cls.graphics, cls.text, cls.core = graphics, text, core
+
+    def string(self, text):
+        data = text.replace('\0', ' ').encode('utf-8', 'replace')
+        return self.core.CFStringCreateWithBytes(None, data, len(data), self.UTF_8, 0)
+
+    def dictionary(self, key, value):
+        """Make a dictionary of one value, under a key that Core Text has a name for."""
+        def address(name):
+            return ctypes.addressof(ctypes.c_char.in_dll(self.core, name))
+        return self.core.CFDictionaryCreate(
+            None, ctypes.byref(ctypes.c_void_p.in_dll(self.text, key)), ctypes.byref(ctypes.c_void_p(value)), 1,
+            address('kCFTypeDictionaryKeyCallBacks'), address('kCFTypeDictionaryValueCallBacks'))
+
+    def make_font(self, font):
+        family = self.string(font.family)
+        attributes = self.dictionary('kCTFontFamilyNameAttribute', family)
+        descriptor = self.text.CTFontDescriptorCreateWithAttributes(attributes)
+        result = self.text.CTFontCreateWithFontDescriptor(descriptor, font.size, None)
+        for item in (descriptor, attributes, family):
+            self.core.CFRelease(item)
+
+        # one at a time, because a font may have a bold style but no italic one
+        for wanted, trait in ((font.bold, self.BOLD), (font.italic, self.ITALIC)):
+            if wanted:
+                styled = self.text.CTFontCreateCopyWithSymbolicTraits(result, 0, None, trait, trait)
+                if styled:
+                    self.core.CFRelease(result)
+                    result = styled
+        return result
+
+    def make_line(self, text):
+        string = self.string(text)
+        attributed = self.core.CFAttributedStringCreate(None, string, self.attributes)
+        line = self.text.CTLineCreateWithAttributedString(attributed)
+        self.core.CFRelease(attributed)
+        self.core.CFRelease(string)
+        return line
+
+    def measure(self, text):
+        if not text:
+            return 0
+        line = self.make_line(text)
+        width = self.text.CTLineGetTypographicBounds(line, None, None, None)
+        self.core.CFRelease(line)
+        return width
+
+    def start_page(self):
+        self.graphics.CGPDFContextBeginPage(self.context, None)
+
+    def draw(self, text, x, y):
+        if text:
+            line = self.make_line(text)
+            # counts from the bottom of the page, up to the line the letters stand on
+            self.graphics.CGContextSetTextPosition(self.context, x, self.page_height - y - self.ascent)
+            self.text.CTLineDraw(line, self.context)
+            self.core.CFRelease(line)
+
+    def end_page(self):
+        self.graphics.CGPDFContextEndPage(self.context)
+
+    def close(self):
+        self.graphics.CGPDFContextClose(self.context)
+        self.graphics.CGContextRelease(self.context)
+        data = ctypes.string_at(self.core.CFDataGetBytePtr(self.data), self.core.CFDataGetLength(self.data))
+        for item in (self.data, self.attributes, self.font):
+            self.core.CFRelease(item)
+        with open(self.path, 'wb') as f:
+            f.write(data)
+
+
 class CourierPdf:
-    """Writes a PDF file without any help, for a Mac. Only knows Courier and Western characters."""
+    """Writes a PDF file without any help, if all else fails. Only knows Courier and Western characters."""
 
     def __init__(self, path, size, font):
         self.path = path
@@ -322,12 +456,31 @@ class CourierPdf:
             f.write(data)
 
 
+def pdf_class():
+    """Return the best way to write a PDF file on this system."""
+    for device in (PangoPdf, CoreTextPdf):
+        try:
+            device.load_libraries()
+            return device
+        except OSError:
+            pass
+    return CourierPdf
+
+
+def loses_characters(text):
+    """Return whether some characters would be printed as question marks."""
+    if os.name == 'nt' or pdf_class() is not CourierPdf:
+        return False
+    try:
+        text.encode('cp1252')
+    except UnicodeEncodeError:
+        return True
+    return False
+
+
 def write_pdf(path, text, name, setup, font, first=1, last=None):
     """Write the pages to a PDF file. Return how many there were."""
-    try:
-        device = PangoPdf(path, setup.page_size(), font)
-    except OSError:
-        device = CourierPdf(path, setup.page_size(), font)
+    device = pdf_class()(path, setup.page_size(), font)
     try:
         drawn = draw_pages(text, name, setup, device, first, last)
     finally:
