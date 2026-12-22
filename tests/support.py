@@ -102,6 +102,14 @@ class EditorTest(unittest.TestCase):
         except tkinter.TclError:
             return False
 
+    def settle(self):
+        """Give the desktop time to place and focus a window. It does so in its own time on Linux."""
+        self.window.update()
+        if self.window.tk.call('tk', 'windowingsystem') == 'x11':
+            self.window.after(150, lambda: self.window.setvar('settled', 1))
+            self.window.wait_variable('settled')
+            self.window.update()
+
     def press(self, key, widget=None):
         """Send a real key press, such as '<Control-n>'. On a Mac, press the Mac version of a shortcut."""
         if app.notepad.is_mac:

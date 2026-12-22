@@ -11,7 +11,7 @@ trap 'rm -rf "$build"' EXIT
 chmod 755 "$build"
 
 install -d "$build/DEBIAN" "$build/usr/bin"
-install -Dm644 -t "$build/usr/share/$name" notepad.py printing.py settings.py textfile.py fontpicker.py \
+install -Dm644 -t "$build/usr/share/$name" notepad.py look.py printing.py settings.py textfile.py fontpicker.py \
     tkfontchooser.py notepad-icon.png notepad-icon-48.png
 install -Dm644 notepad-icon.png "$build/usr/share/icons/hicolor/256x256/apps/$name.png"
 install -Dm644 notepad-icon-48.png "$build/usr/share/icons/hicolor/48x48/apps/$name.png"
@@ -32,7 +32,7 @@ install -d "$build/usr/share/doc/$name"
     echo
     echo "tkfontchooser.py is Copyright 2016-2017 Juliette Monsel."
     echo
-    echo "notepad.py, printing.py, settings.py and textfile.py are also available under this license:"
+    echo "notepad.py, look.py, printing.py, settings.py and textfile.py are also available under this license:"
     echo
     cat LICENSE
 } > "$build/usr/share/doc/$name/copyright"
@@ -45,7 +45,7 @@ Architecture: all
 Maintainer: tomswift98 <tomswift98@users.noreply.github.com>
 Installed-Size: $(du -ks "$build/usr" | cut -f1)
 Depends: python3 (>= 3.7), python3-tk
-Recommends: cups-client, libpangocairo-1.0-0
+Recommends: cups-client, libpangocairo-1.0-0, tkdnd
 Section: editors
 Priority: optional
 Homepage: https://github.com/tomswift98/notepad

@@ -165,6 +165,121 @@ class CommandLineTest(EditorTest):
         self.assertEqual(app.notepad.get_text(), 'hello')
 
 
+class PrintFromCommandLineTest(EditorTest):
+    def setUp(self):
+        super().setUp()
+        self.window.destroy()  # main makes its own
+        self.printers = self.patch(app.printing, 'printers')
+        self.printers.return_value = (['Home', 'Office'], 'Office')
+        self.print_text = self.patch(app.printing, 'print_text')
+
+    def main(self, *words):
+        """Run the whole program. Return its exit code, or None if it stayed open."""
+        self.shown = []
+        with mock.patch.object(sys, 'argv', ['notepad.py'] + list(words)), \
+                mock.patch.object(app.Interface, 'run', lambda notepad: self.shown.append(notepad)):
+            try:
+                app.main()
+            except SystemExit as stop:
+                return stop.code
+        self.window = app.notepad.master
+        return None
+
+    def test_prints_on_the_default_printer_without_opening(self):
+        path = self.path('two words.txt', b'.LOG\r\nhello\r\n')
+        for words in (['/p', path], ['/P'] + path.split(' ')):
+            self.assertEqual(self.main(*words), 0)
+            printer, copies, text, name, setup, font, first, last = self.print_text.call_args[0]
+            self.assertEqual((printer, copies, name, first, last), ('Office', 1, 'two words.txt', 1, None))
+            self.assertEqual(text, '.LOG\nhello\n')
+        self.assertEqual(self.print_text.call_count, 2)
+        self.assertEqual(self.shown, [])
+        self.assertEqual(self.read(path), b'.LOG\r\nhello\r\n')
+
+    def test_uses_the_saved_font_and_page_setup(self):
+        os.makedirs(os.path.dirname(app.settings.PATH))
+        with open(app.settings.PATH, 'w') as f:
+            json.dump({'font_family': 'Any Font', 'font_size': 17, 'paper': 'A5'}, f)
+        self.main('/p', self.path('a.txt', b'hello'))
+        setup, font = self.print_text.call_args[0][4:6]
+        self.assertEqual((setup.paper, font.size), ('A5', 17))
+
+    def test_problems_are_shown(self):
+        path = self.path('a.txt', b'hello')
+        self.assertEqual(self.main('/p', self.path('missing.txt')), 1)
+        self.error.assert_called_once()
+
+        self.printers.return_value = (['Home'], None)
+        self.assertEqual(self.main('/p', path), 1)
+        self.info.assert_called_once()
+        self.print_text.assert_not_called()
+
+        self.printers.return_value = (['Home'], 'Home')
+        self.print_text.side_effect = app.printing.PrintError('out of paper')
+        self.assertEqual(self.main('/p', path), 1)
+        self.assertIn('out of paper', self.error.call_args[0][1])
+
+    def test_other_names_still_open(self):
+        path = self.path('p', b'hello')
+        self.assertIsNone(self.main(path))
+        self.assertEqual(app.notepad.get_text(), 'hello')
+        self.print_text.assert_not_called()
+
+
+class DropTest(EditorTest):
+    def drop(self, *paths):
+        """Do what tkdnd does when files are dropped. Return the answer to the other program."""
+        if not app.notepad.can_drop:
+            self.skipTest('tkdnd is not installed')
+        script = self.window.tk.call('bind', self.window, '<<Drop:DND_Files>>')
+        command = str(script).split()[0]
+        answer = self.window.tk.call(command, self.window.tk.call('list', *paths))
+        self.changed_during_drop = app.FILE
+        self.window.after(20, lambda: self.window.setvar('waited', 1))
+        self.window.wait_variable('waited')
+        return answer
+
+    def test_opens_the_first_file(self):
+        path = self.path('two {words} $x.txt', b'hello')
+        self.assertEqual(self.drop(path, self.path('b.txt', b'other')), 'copy')
+        self.assertEqual(self.changed_during_drop, '')  # the other program must not have to wait
+        self.assertEqual((self.contents(), app.FILE), ('hello', path))
+
+    def test_repairs_accents_garbled_by_old_versions_of_tkdnd(self):
+        path = self.path('caf\u00e9.txt', b'hello')
+        self.drop(path.encode('utf-8').decode('latin-1'))
+        self.assertEqual(app.FILE, path)
+
+    def test_asks_to_save_first(self):
+        self.text.insert('1.0', 'unsaved')
+        path = self.path('a.txt', b'hello')
+        self.drop(path)
+        self.assertEqual(self.contents(), 'unsaved')
+        self.ask.return_value = NO
+        self.drop(path)
+        self.assertEqual(self.contents(), 'hello')
+
+    def test_a_folder_shows_an_error(self):
+        self.drop(self.folder)
+        self.error.assert_called_once()
+        self.assertEqual(app.FILE, '')
+
+    def test_refused_while_another_window_waits_for_an_answer(self):
+        box = tkinter.Toplevel(self.window)
+        box.wait_visibility()
+        box.grab_set()
+        self.assertEqual(self.drop(self.path('a.txt', b'hello')), 'refuse_drop')
+        self.assertEqual(app.FILE, '')
+
+    def test_works_without_tkdnd(self):
+        self.window.destroy()
+        self.window = tkinter.Tk()
+        with mock.patch.object(app, 'load_tkdnd', return_value=False):
+            app.notepad = app.Interface(self.window)
+        self.assertFalse(app.notepad.can_drop)
+        self.assertTrue(app.open_path(self.path('a.txt', b'hello')))
+
+
 class SettingsTest(EditorTest):
     def restart(self):
         """Close the editor the way a user does, and start a new one."""
@@ -174,7 +289,7 @@ class SettingsTest(EditorTest):
         self.window.report_callback_exception = lambda *error: self.callback_errors.append(error[1])
         app.notepad = app.Interface(self.window)
         self.text = app.notepad.text_area
-        self.window.update()
+        self.settle()
 
     def saved(self, **values):
         os.makedirs(os.path.dirname(app.settings.PATH), exist_ok=True)
@@ -189,7 +304,7 @@ class SettingsTest(EditorTest):
         setup = notepad.page_setup
         setup.paper, setup.landscape, setup.header, setup.footer, setup.left = 'A5', True, '&l&f', '', 100
         self.window.geometry('640x480+50+60')
-        self.window.update()
+        self.settle()
 
         self.restart()
         notepad = app.notepad
@@ -210,7 +325,7 @@ class SettingsTest(EditorTest):
 
     def test_the_window_does_not_creep(self):
         self.window.geometry('640x480+50+60')
-        self.window.update()
+        self.settle()
         before = self.window.geometry()
         for _ in range(3):
             self.restart()

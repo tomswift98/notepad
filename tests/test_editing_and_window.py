@@ -8,6 +8,84 @@ from unittest import mock
 from support import REPO, EditorTest, app
 
 
+class ClassicLookTest(EditorTest):
+    """Windows and Mac draw most of this themselves."""
+
+    def skip_unless_linux(self):
+        if not app.look.is_x11(self.window):
+            self.skipTest('the system draws its own')
+
+    def test_colors(self):
+        self.skip_unless_linux()
+        self.assertEqual(self.text.tag_cget('highlight', 'background'), app.look.BLUE)
+        self.assertEqual(self.text.cget('background'), 'white')
+        self.assertEqual(int(str(self.text.cget('highlightthickness'))), 0)
+        self.assertEqual(str(app.notepad.file_menu.cget('activebackground')), app.look.BLUE)
+
+    def test_scroll_bars(self):
+        self.skip_unless_linux()
+        bar = app.notepad.scroll_bar_y
+        width = max(17, app.look.pixels(self.window, 17))
+        self.assertAlmostEqual(bar.winfo_width(), width, delta=1)
+        self.assertEqual(app.notepad.scroll_bar_x.winfo_height(), bar.winfo_width())
+        self.assertTrue(bar.cget('style').startswith('Idle'))  # no slider, because everything fits
+        self.text.insert('1.0', 'line\n' * 500)
+        self.window.update()
+        self.assertEqual(bar.cget('style'), '')
+        self.assertAlmostEqual(bar.winfo_width(), width, delta=1)
+
+    def test_dividing_lines_in_menus_are_half_as_tall_as_labels(self):
+        self.skip_unless_linux()
+        for menu in (app.notepad.file_menu, app.notepad.edit_menu, app.notepad.help_menu, app.notepad.context_menu):
+            menu.update_idletasks()
+            tops = [menu.yposition(i) for i in range(menu.index('end') + 1)]
+            heights = {menu.type(i): below - top for i, (top, below) in enumerate(zip(tops, tops[1:]))}
+            self.assertLessEqual(heights['separator'], heights['command'] * 0.6)
+            self.assertGreaterEqual(heights['separator'], 5)
+
+    def test_labels_of_menus_stay_the_same(self):
+        self.assertEqual(app.notepad.edit_menu.entrycget('Go To...', 'label'), 'Go To...')
+
+    def test_default_font(self):
+        self.assertEqual(app.notepad.fnt.cget('family'), app.look.default_font_family(self.window))
+        for installed, expected in ((['Menlo', 'Lucida Console'], 'Lucida Console'), (['Other'], 'Courier New')):
+            with mock.patch.object(app.look.font, 'families', return_value=installed):
+                self.assertEqual(app.look.default_font_family(self.window), expected)
+
+    def test_windows_open_over_notepad(self):
+        self.window.geometry('500x300+80+90')
+        self.window.update()
+        for show in (app.notepad.show_find, app.notepad.show_find_replace, app.notepad.show_goto,
+                     app.notepad.show_page_setup, app.notepad.show_print):
+            show()
+            self.window.update()
+            dialog = app.notepad.dialog
+            self.assertEqual(dialog.state(), 'normal')
+            self.assertGreater(dialog.winfo_rootx(), self.window.winfo_rootx())
+            self.assertGreater(dialog.winfo_rooty(), self.window.winfo_rooty())
+            dialog.quit()
+
+    def test_windows_stay_on_the_screen(self):
+        width, height = self.window.winfo_screenwidth(), self.window.winfo_screenheight()
+        self.window.geometry('400x300+%d+%d' % (width - 200, height - 200))
+        self.window.update()
+        app.notepad.show_page_setup()
+        self.window.update()
+        dialog = app.notepad.dialog
+        self.assertLessEqual(dialog.winfo_rootx() + dialog.winfo_width(), width)
+        self.assertLessEqual(dialog.winfo_rooty() + dialog.winfo_height(), height)
+
+
+class MessageBoxTest(EditorTest):
+    def test_linux_draws_them_in_the_normal_font(self):
+        if self.window.tk.call('tk', 'windowingsystem') != 'x11':
+            self.skipTest('the system draws its own')
+        self.window.tk.eval('option add *Dialog.msg.font TkCaptionFont widgetDefault')  # as Tk does
+        box = app.Frame(self.window, class_='Dialog')
+        label = app.Label(box, name='msg')
+        self.assertEqual(str(label.cget('font')), 'TkDefaultFont')
+
+
 class EditingTest(EditorTest):
     def highlighted(self):
         self.window.update()

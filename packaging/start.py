@@ -22,6 +22,8 @@ def self_test():
         window = notepad.Tk(className='Notepad')
         editor = notepad.notepad = notepad.Interface(window)
         window.update()
+        if not editor.can_drop:
+            raise RuntimeError('drag and drop is missing')
         if os.name == 'nt':
             window.wm_iconbitmap(os.path.join(notepad.FOLDER, 'notepad.ico'))
         elif len(editor.icons) != 2:
@@ -36,6 +38,8 @@ def self_test():
         for show in (editor.show_find_replace, editor.show_page_setup, editor.show_print):
             show()
             window.update()
+        if sys.platform == 'darwin' and printing.pdf_class() is not printing.CoreTextPdf:
+            raise RuntimeError('unable to print in the chosen font')
         pdf = os.path.join(folder, 'test.pdf')
         printing.write_pdf(pdf, editor.get_text(), 'test', editor.page_setup, editor.print_font())
         if os.path.getsize(pdf) < 500:

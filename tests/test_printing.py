@@ -1,5 +1,7 @@
 """Checks page layout, the PDF files, and the Page Setup and Print windows. Never uses a real printer."""
 import os
+import re
+import sys
 import unittest
 from datetime import datetime
 from unittest import mock
@@ -105,7 +107,7 @@ class PdfTest(EditorTest):
 
     def test_writes_a_pdf_without_pango(self):
         path = self.path('a.pdf')
-        with mock.patch.object(printing, 'PangoPdf', side_effect=OSError):
+        with mock.patch.object(printing, 'pdf_class', return_value=printing.CourierPdf):
             printing.write_pdf(path, 'a (b) \\ caf\u00e9 \u4e2d\n' * 60, 'a', printing.PageSetup('en_US'),
                                printing.Font('Any', 10))
         data = self.read(path)
@@ -113,6 +115,33 @@ class PdfTest(EditorTest):
         self.assertIn(b'(a \\(b\\) \\\\ caf\xe9 ?)', data)
         start = int(data.split(b'startxref\n')[1].split()[0])
         self.assertTrue(data[start:].startswith(b'xref'))
+
+    @unittest.skipUnless(sys.platform == 'darwin', 'only a Mac has Core Text')
+    def test_core_text(self):
+        self.assertIs(printing.pdf_class(), printing.CoreTextPdf)
+        path = self.path('a.pdf')
+        text = 'caf\u00e9 \u4e2d\u6587\n' * 60
+        font = printing.Font('Times New Roman', 10, bold=True)
+        printing.write_pdf(path, text, 'a', printing.PageSetup('en_US'), font)
+        data = self.read(path)
+        self.assertEqual(len(re.findall(rb'/Type\s*/Page\b', data)), 2)
+        self.assertRegex(data, rb'TimesNewRoman[A-Za-z]*-Bold')
+
+        device = printing.CoreTextPdf(path, (612, 792), printing.Font('Courier New', 10))
+        self.assertAlmostEqual(device.measure('x' * 100), 600, delta=1)
+        self.assertAlmostEqual(device.measure('x '), 12, delta=0.1)
+        self.assertAlmostEqual(device.line_height, 11.33, delta=0.1)
+        self.assertGreater(device.measure('\u4e2d'), 8)  # from another font, because Courier New lacks it
+        device.close()
+
+    def test_knows_when_characters_get_lost(self):
+        if os.name == 'nt':
+            self.skipTest('Windows prints without a PDF file')
+        with mock.patch.object(printing, 'pdf_class', return_value=printing.PangoPdf):
+            self.assertFalse(printing.loses_characters('\u4e2d'))
+        with mock.patch.object(printing, 'pdf_class', return_value=printing.CourierPdf):
+            self.assertTrue(printing.loses_characters('\u4e2d'))
+            self.assertFalse(printing.loses_characters('caf\u00e9 \u20ac\n\t'))
 
     def test_a_folder_that_does_not_exist(self):
         with self.assertRaises(printing.PrintError):
@@ -191,6 +220,19 @@ class WindowTest(EditorTest):
         self.assertEqual((printer, copies, text, name, first, last), ('Office', 2, 'hello\n', 'a.txt', 2, 3))
         self.assertEqual(font.size, 10)
         self.assertFalse(dialog.winfo_exists())
+
+    def test_print_warns_about_lost_characters(self):
+        self.patch(printing, 'loses_characters').return_value = True
+        app.notepad.show_print()
+        window = app.notepad.dialog
+        window.main_button.invoke()
+        self.ask_ok.assert_called_once()
+        self.print_text.assert_not_called()
+        self.assertTrue(window.winfo_exists())
+
+        self.ask_ok.return_value = True
+        window.main_button.invoke()
+        self.print_text.assert_called_once()
 
     def test_print_refuses_bad_input(self):
         app.notepad.show_print()

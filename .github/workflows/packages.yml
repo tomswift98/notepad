@@ -16,6 +16,7 @@ permissions:
 
 env:
   PYINSTALLER: pyinstaller==6.22.3
+  TKDND: tkinterdnd2==0.7.0
 
 defaults:
   run:
@@ -39,7 +40,7 @@ jobs:
           apt-get install -y --no-install-recommends binutils ca-certificates cups-client dpkg-dev \
             fonts-liberation libpangocairo-1.0-0 libpython3.11 python3-tk python3-venv xauth xvfb
           python3 -m venv /tmp/venv
-          /tmp/venv/bin/pip install "$PYINSTALLER"
+          /tmp/venv/bin/pip install "$PYINSTALLER" "$TKDND"
       - name: Choose the version
         run: packaging/version.sh >> "$GITHUB_ENV"
       - name: Build
@@ -56,7 +57,8 @@ jobs:
         run: |
           mkdir upload
           cp dist/*.deb upload
-          tar -czf "upload/Notepad-$VERSION-linux-x86_64.tar.gz" -C dist notepad -C .. LICENSE LICENSE-GPL-3.0
+          tar -czf "upload/Notepad-$VERSION-linux-x86_64.tar.gz" -C dist notepad -C .. LICENSE LICENSE-GPL-3.0 \
+            -C packaging LICENSE-tkdnd
       - uses: actions/upload-artifact@v7
         with:
           name: linux
@@ -74,7 +76,7 @@ jobs:
         run: packaging/version.sh >> "$GITHUB_ENV"
       - name: Build
         run: |
-          python -m pip install "$PYINSTALLER"
+          python -m pip install "$PYINSTALLER" "$TKDND"
           python -m PyInstaller --noconfirm packaging/notepad.spec
       - name: Check the program
         shell: pwsh
@@ -84,9 +86,9 @@ jobs:
       - name: Pack
         run: |
           mkdir upload
-          cp LICENSE LICENSE-GPL-3.0 dist
+          cp LICENSE LICENSE-GPL-3.0 packaging/LICENSE-tkdnd dist
           cd dist
-          7z a "../upload/Notepad-$VERSION-windows.zip" notepad.exe LICENSE LICENSE-GPL-3.0
+          7z a "../upload/Notepad-$VERSION-windows.zip" notepad.exe LICENSE LICENSE-GPL-3.0 LICENSE-tkdnd
       - uses: actions/upload-artifact@v7
         with:
           name: windows
@@ -106,7 +108,7 @@ jobs:
         env:
           MAC_ARCH: universal2  # for both Apple and Intel processors
         run: |
-          python -m pip install "$PYINSTALLER" pillow
+          python -m pip install "$PYINSTALLER" "$TKDND" pillow
           python -m PyInstaller --noconfirm packaging/notepad.spec
           lipo -archs dist/Notepad.app/Contents/MacOS/Notepad
       - name: Check the program

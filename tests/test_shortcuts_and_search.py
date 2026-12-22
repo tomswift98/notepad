@@ -61,8 +61,8 @@ class ShortcutTest(EditorTest):
         with mock.patch.object(app, 'Interface', MacEditor):
             app.notepad = app.Interface(self.window)
         self.text = app.notepad.text_area
-        self.assertEqual(app.notepad.file_menu.entrycget('New', 'accelerator'), 'Command-N')
-        self.assertEqual(app.notepad.edit_menu.entrycget('Replace...', 'accelerator'), 'Shift-Command-H')
+        self.assertEqual(app.notepad.file_menu.entrycget('New', 'accelerator').strip(), 'Command-N')
+        self.assertEqual(app.notepad.edit_menu.entrycget('Replace...', 'accelerator').strip(), 'Shift-Command-H')
         for key in ('<Command-n>', '<Command-s>', '<Command-f>', '<Command-H>', '<Button-2>',
                     '<Control-Button-1>'):
             self.assertTrue(self.text.bind(key), key)
@@ -71,6 +71,7 @@ class ShortcutTest(EditorTest):
 class SearchTest(EditorTest):
     def dialog(self, key, **fields):
         self.press(key)
+        self.settle()
         dialog = app.notepad.dialog
         for name, value in fields.items():
             field = getattr(dialog, name)
@@ -180,6 +181,7 @@ class SearchTest(EditorTest):
         first = self.dialog('<Control-f>', entry_find='cat')
         self.hits(1)
         self.press('<Control-f>')
+        self.settle()
         self.assertIs(app.notepad.dialog, first)
         self.press('<Control-h>')
         self.assertFalse(first.winfo_exists())

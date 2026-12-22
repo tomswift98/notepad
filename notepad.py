@@ -13,12 +13,14 @@ import locale
 import webbrowser
 from urllib.parse import quote_plus
 from datetime import datetime
-from tkinter import Frame, Text, LabelFrame, Scrollbar, Menu, Button, Checkbutton, Radiobutton, Label, Entry, font, \
+from tkinter import Frame, Text, LabelFrame, Menu, Button, Checkbutton, Radiobutton, Label, Entry, font, \
     BooleanVar, IntVar, PhotoImage, TclError, Tk, HORIZONTAL, VERTICAL, WORD, SUNKEN, INSERT, NONE, END, \
-    Toplevel, messagebox, Spinbox, Listbox, OptionMenu, StringVar, Canvas, SEL_FIRST, SEL_LAST, NORMAL, DISABLED
+    Toplevel, messagebox, Spinbox, Listbox, StringVar, Canvas, SEL_FIRST, SEL_LAST, NORMAL, DISABLED
 from tkinter.filedialog import askopenfilename
 from tkinter.filedialog import asksaveasfilename
+from tkinter.ttk import Combobox
 import fontpicker
+import look
 import printing
 import settings
 import textfile
@@ -28,6 +30,7 @@ FOLDER = os.path.dirname(os.path.abspath(__file__))
 
 class Interface(Frame):
     def __init__(self, master=None, *_):
+        look.use_classic_look(master)
         Frame.__init__(self, master)
         self.master = master
 
@@ -36,7 +39,7 @@ class Interface(Frame):
         self.word_wrap.set(False)
         self.__show_status_bar = BooleanVar()
         self.__show_status_bar.set(False)
-        self.fnt = font.Font(family="Courier New", size=10)
+        self.fnt = font.Font(family=look.default_font_family(self), size=10)
         self.is_mac = self.tk.call('tk', 'windowingsystem') == 'aqua'
 
         # last search, shared by Find, Replace and F3
@@ -58,6 +61,7 @@ class Interface(Frame):
         self.toggle_word_wrap()
         self.restore_window()
         self.__build_context_menu()
+        self.can_drop = self.__accept_dropped_files()
 
         self.mark_saved()
 
@@ -67,8 +71,8 @@ class Interface(Frame):
         self.__init_selection()
 
         # To add scrollbar
-        self.scroll_bar_x = Scrollbar(self.master, orient=HORIZONTAL)
-        self.scroll_bar_y = Scrollbar(self.master, orient=VERTICAL)
+        self.scroll_bar_x = look.scroll_bar(self.master, orient=HORIZONTAL)
+        self.scroll_bar_y = look.scroll_bar(self.master, orient=VERTICAL)
 
         try:
             if os.name == 'nt':
@@ -122,6 +126,24 @@ class Interface(Frame):
         text_area.tag_raise('highlight', 'sel')
         self.refresh_id = None
         self.shown_selection = ()
+
+    def __accept_dropped_files(self):
+        """Open files that are dropped on the window. Return whether this system can do that."""
+        if not load_tkdnd(self.master):
+            log.info('drag and drop is off, because tkdnd is not installed')
+            return False
+        call = self.tk.call
+        call('tkdnd::drop_target', 'register', self.master, 'DND_Files')
+        call('bind', self.master, '<<Drop:DND_Files>>', self.register(self.on_drop) + ' %D')
+        return True
+
+    def on_drop(self, names):
+        if self.tk.call('grab', 'current'):
+            return 'refuse_drop'  # a question or the Save As window has to be answered first
+        paths = [repair_name(path) for path in self.tk.splitlist(names)]
+        # The other program waits until this returns, so any question has to come later
+        self.after(1, lambda: open_documents(*paths))
+        return 'copy'  # never "move", or the other program may delete the file
 
     def __build_menu_bar(self):
         # main and submenus
@@ -186,6 +208,11 @@ class Interface(Frame):
         self.help_menu.add_separator()
         self.help_menu.add_command(label='About Notepad', underline=0, command=show_about)
 
+        if look.is_x11(self):
+            self.menu_bar.config(borderwidth=0)
+            self.menu_gap = PhotoImage(master=self, width=look.pixels(self, 16), height=1)
+            for menu in (self.file_menu, self.edit_menu, self.format_menu, self.thisViewMenu, self.help_menu):
+                look.space_out_menu(menu, self.menu_gap)
         self.master.config(menu=self.menu_bar)
 
     def __build_context_menu(self):
@@ -204,13 +231,16 @@ class Interface(Frame):
         menu.add_separator()
         menu.add_command(label='Search with Bing...', underline=0, accelerator=self.shortcut_label('B'),
                          command=self.search_selected_text)
+        if look.is_x11(self):
+            look.space_out_menu(menu, self.menu_gap)
 
     def show_context_menu(self, event):
         self.gray_out(self.context_menu)
         self.context_menu.tk_popup(event.x_root, event.y_root)
 
     def set_font(self):
-        fnt = fontpicker.ask_font(family=self.fnt.actual(option='family'),
+        fnt = fontpicker.ask_font(self.master,
+                                  family=self.fnt.actual(option='family'),
                                   size=self.fnt.cget('size'),
                                   weight=self.fnt.cget('weight'),
                                   slant=self.fnt.cget('slant'))
@@ -555,6 +585,8 @@ class Interface(Frame):
                 return
             self.dialog.quit()
         self.dialog = window_class(master=self)
+        look.place_over(self.dialog, self.master)
+        self.dialog.first_field.focus()
 
     @staticmethod
     def get_help():
@@ -711,6 +743,7 @@ class Dialog(Toplevel):
 
     def __init__(self, master, title, **kwargs):
         Toplevel.__init__(self, master, **kwargs)
+        self.withdraw()  # until it is complete and in its place, see show_dialog
 
         self.master = master
         self.first_field = None  # set by subclasses
@@ -891,8 +924,8 @@ class PageSetupWindow(Dialog):
         paper_box.grid(row=0, column=0, columnspan=2, sticky='nsew', padx=(10, 5), pady=(8, 4))
         Label(paper_box, text='Size:').grid(row=0, column=0, padx=(0, 10))
         self.paper = StringVar(self, setup.paper)
-        self.paper_menu = OptionMenu(paper_box, self.paper, *printing.PAPERS)
-        self.paper_menu.config(width=24, anchor='w')
+        self.paper_menu = Combobox(paper_box, textvariable=self.paper, values=list(printing.PAPERS), width=30,
+                                   state='readonly')
         self.paper_menu.grid(row=0, column=1)
 
         orientation_box = LabelFrame(self, text='Orientation', padx=8, pady=4)
@@ -999,7 +1032,7 @@ class PrintWindow(Dialog):
         self.printer_list = Listbox(printer_box, width=58, height=5, exportselection=False)
         self.printer_list.insert(END, *self.printers)
         self.printer_list.grid(row=0, column=0, sticky='nsew')
-        scroll_bar = Scrollbar(printer_box, orient=VERTICAL, command=self.printer_list.yview)
+        scroll_bar = look.scroll_bar(printer_box, orient=VERTICAL, command=self.printer_list.yview)
         scroll_bar.grid(row=0, column=1, sticky='ns')
         self.printer_list.config(yscrollcommand=scroll_bar.set)
         if self.printers:
@@ -1077,6 +1110,8 @@ class PrintWindow(Dialog):
             messagebox.showinfo('Print', 'Before you can print, you need to install and select a printer.', parent=self)
             return
 
+        if not confirm_lost_characters(details[0], self):
+            return
         self.config(cursor='watch')
         self.update_idletasks()
         try:
@@ -1127,7 +1162,7 @@ def open_file(*_):
 
 
 def open_documents(*paths):
-    """Open the first of the files that a Mac hands over. There is only one window."""
+    """Open the first of the files dropped on the window, or handed over by a Mac. There is only one window."""
     if paths and confirm_close():
         open_path(paths[0])
 
@@ -1137,14 +1172,10 @@ def open_path(path):
     global FILE, LINE_ENDING, ENCODING
 
     # Read everything before touching the current document, so a failure leaves it as it was
-    try:
-        log.info("attempting to open file " + path)
-        with open(path, 'rb') as f:
-            text, encoding = textfile.decode(f.read())
-    except (OSError, UnicodeError) as error:
-        log.error('unable to open %s: %s', path, error)
-        messagebox.showerror('Notepad', 'Unable to open this file:\n' + path + '\n\n' + str(error))
+    contents = read_file(path)
+    if contents is None:
         return False
+    text, encoding = contents
 
     FILE = path
     ENCODING = encoding
@@ -1159,12 +1190,59 @@ def open_path(path):
     return True
 
 
-def open_from_command_line(words):
-    """Open the file named when starting Notepad. Return False to not start after all."""
-    # Like Notepad, take everything as one name, and fill in .txt
+def read_file(path):
+    """Return the text and encoding of a file, or None after telling the user what is wrong."""
+    try:
+        log.info("attempting to open file " + path)
+        with open(path, 'rb') as f:
+            return textfile.decode(f.read())
+    except (OSError, UnicodeError) as error:
+        log.error('unable to open %s: %s', path, error)
+        messagebox.showerror('Notepad', 'Unable to open this file:\n' + path + '\n\n' + str(error))
+        return None
+
+
+def command_line_path(words):
+    """Like Notepad, take everything as one name, and fill in .txt"""
     path = os.path.abspath(' '.join(words))
     if not os.path.exists(path) and not os.path.splitext(path)[1]:
         path += '.txt'
+    return path
+
+
+def confirm_lost_characters(text, parent):
+    """Return whether to print, after asking if some characters cannot be printed."""
+    return not printing.loses_characters(text) or messagebox.askokcancel(
+        'Notepad', 'Some characters in this text cannot be printed on this system. If you go on, they are printed as '
+                   'question marks.\n\nThe text itself does not change.', icon='warning', parent=parent)
+
+
+def print_from_command_line(words):
+    """Print a file on the default printer, for notepad /p file.txt. Return whether that worked."""
+    path = command_line_path(words)
+    contents = read_file(path)
+    if contents is None:
+        return False
+    text, _ = textfile.split_line_ending(contents[0])
+
+    printer = printing.printers()[1]
+    if printer is None:
+        messagebox.showinfo('Notepad', 'Before you can print, you need to install a printer and make it the default.')
+        return False
+    if not confirm_lost_characters(text, notepad):
+        return False
+    try:
+        printing.print_text(printer, 1, text, os.path.basename(path), notepad.page_setup, notepad.print_font(), 1, None)
+    except (printing.PrintError, OSError) as error:
+        log.error('unable to print: %s', error)
+        messagebox.showerror('Notepad', 'Unable to print.\n\n%s' % error)
+        return False
+    return True
+
+
+def open_from_command_line(words):
+    """Open the file named when starting Notepad. Return False to not start after all."""
+    path = command_line_path(words)
     if os.path.exists(path):
         open_path(path)
         return True
@@ -1296,6 +1374,33 @@ def write_file(path, encoding):
     return True
 
 
+def repair_name(path):
+    """Old versions of tkdnd on Linux garble the accents in a file name. Undo that."""
+    if not os.path.exists(path):
+        try:
+            repaired = path.encode('latin-1').decode('utf-8')
+        except UnicodeError:
+            return path
+        if os.path.exists(repaired):
+            return repaired
+    return path
+
+
+def load_tkdnd(window):
+    """Load the Tk extension for drag and drop. Return whether it is there, because Notepad works without it."""
+    try:
+        from tkinterdnd2 import TkinterDnD  # from pip, and in the packaged programs
+        TkinterDnD._require(window)
+        return True
+    except (ImportError, RuntimeError):
+        pass
+    try:
+        window.tk.call('package', 'require', 'tkdnd')  # from a Linux package
+        return True
+    except TclError:
+        return False
+
+
 def system_language():
     """Return something like 'en_US', or '' if it is not known."""
     for name in ('LC_ALL', 'LC_PAPER', 'LANG'):
@@ -1331,10 +1436,17 @@ def main():
     log.basicConfig(level=log.INFO)
     window = Tk(className='Notepad')  # the name that a Linux desktop knows the program by
     window.geometry("800x600")
+    words = sys.argv[1:]
+    if len(words) > 1 and words[0].lower() == '/p':
+        window.withdraw()
+        notepad = Interface(window)
+        printed = print_from_command_line(words[1:])
+        window.destroy()
+        sys.exit(0 if printed else 1)
     notepad = Interface(window)
-    if len(sys.argv) > 1:
+    if words:
         window.update()  # show the window first, behind any question about the file
-        if not open_from_command_line(sys.argv[1:]):
+        if not open_from_command_line(words):
             window.destroy()
             return
     notepad.run()
