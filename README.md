@@ -5,14 +5,23 @@ Python clone of Microsoft's classic text editor.
 
 This project aims to replicate the basic text editor that has shipped with the Microsoft Windows operating system since 1985. No specific version of the program is being targeted. The goal is to include the "greatest hits" of Notepad's features, and provide a versatile cross-platform editor with a familiar user interface.    
 
-## Requirements
- - Python 3
- - Tkinter
+## Download
+Get the latest version from the [Releases page](https://github.com/tomswift98/notepad/releases).
 
-## Usage
-Start notepad using: 
+| System | File | Install |
+| --- | --- | --- |
+| Debian, Ubuntu, Mint, MX Linux | `python-notepad_*_all.deb` | `sudo apt install ./python-notepad_*_all.deb` |
+| Other Linux | `Notepad-*-linux-x86_64.tar.gz` | Extract and run `notepad` |
+| Windows | `Notepad-*-windows.zip` | Extract and run `notepad.exe` |
+| Mac | `Notepad-*-mac.zip` | Extract and move `Notepad` to Applications |
+
+The programs are not signed. Windows may ask for confirmation: choose More info, then Run anyway. A Mac blocks it the first time: open System Settings, Privacy & Security, then choose Open Anyway.
+
+## Running from source
+Requires Python 3 and Tkinter.
 ```bash
 python notepad.py
+python notepad.py file.txt
 ``` 
 
 ## Contributing
@@ -21,6 +30,13 @@ Users are encouraged to open any issues found with the program.
 Pull requests are welcome to fix issues, or to add new features.
 
 New features are welcome if they are present in a version of Microsoft Notepad, and are implemented in the same way. 
+
+## Releasing
+Push a tag, and GitHub builds the programs and publishes them if the tests pass.
+```bash
+git tag v1.0
+git push origin v1.0
+```
 
 ## Files
 [notepad.py](notepad.py) - Main program, execute this to start
@@ -40,6 +56,8 @@ New features are welcome if they are present in a version of Microsoft Notepad, 
 [notepad-icon.png](notepad-icon.png), [notepad-icon-48.png](notepad-icon-48.png) - Primary icon files on Linux and Mac
 
 [transparent.ico](transparent.ico) - Transparent icon file used for popups
+
+[packaging](packaging) - Builds the programs for each system
 
 [test.txt](test.txt) - Some text used to test file open/save/save as features
 

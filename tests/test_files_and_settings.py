@@ -146,6 +146,15 @@ class CommandLineTest(EditorTest):
         self.assertEqual(self.error.call_count, 2)
         self.assertEqual(app.FILE, '')
 
+    def test_files_opened_from_the_mac_finder(self):
+        path = self.path('a.txt', b'hello')
+        self.write('unsaved')
+        app.open_documents(path)
+        self.assertEqual(self.contents(), 'unsaved')
+        self.ask.return_value = NO
+        app.open_documents(path, 'another')
+        self.assertEqual(self.contents(), 'hello')
+
     def test_main_opens_the_file(self):
         self.window.destroy()
         path = self.path('a.txt', b'hello')

@@ -1,0 +1,70 @@
+#!/bin/sh
+# Build dist/python-notepad_VERSION_all.deb, for Debian, Ubuntu, Mint and MX Linux.
+# Usage: packaging/build_deb.sh VERSION
+set -eu
+
+version=${1:?give a version, such as 1.0}
+cd "$(dirname "$0")/.."
+name=python-notepad
+build=$(mktemp -d)
+trap 'rm -rf "$build"' EXIT
+chmod 755 "$build"
+
+install -d "$build/DEBIAN" "$build/usr/bin"
+install -Dm644 -t "$build/usr/share/$name" notepad.py printing.py settings.py textfile.py fontpicker.py \
+    tkfontchooser.py notepad-icon.png notepad-icon-48.png
+install -Dm644 notepad-icon.png "$build/usr/share/icons/hicolor/256x256/apps/$name.png"
+install -Dm644 notepad-icon-48.png "$build/usr/share/icons/hicolor/48x48/apps/$name.png"
+install -Dm644 packaging/$name.desktop "$build/usr/share/applications/$name.desktop"
+
+cat > "$build/usr/bin/$name" <<END
+#!/bin/sh
+exec /usr/bin/python3 /usr/share/$name/notepad.py "\$@"
+END
+chmod 755 "$build/usr/bin/$name"
+
+install -d "$build/usr/share/doc/$name"
+{
+    echo "https://github.com/tomswift98/notepad"
+    echo
+    echo "The complete program is under the GNU General Public License, version 3 or later."
+    echo "On Debian systems, its text is in /usr/share/common-licenses/GPL-3."
+    echo
+    echo "tkfontchooser.py is Copyright 2016-2017 Juliette Monsel."
+    echo
+    echo "notepad.py, printing.py, settings.py and textfile.py are also available under this license:"
+    echo
+    cat LICENSE
+} > "$build/usr/share/doc/$name/copyright"
+chmod 644 "$build/usr/share/doc/$name/copyright"
+
+cat > "$build/DEBIAN/control" <<END
+Package: $name
+Version: $version
+Architecture: all
+Maintainer: tomswift98 <tomswift98@users.noreply.github.com>
+Installed-Size: $(du -ks "$build/usr" | cut -f1)
+Depends: python3 (>= 3.7), python3-tk
+Recommends: cups-client, libpangocairo-1.0-0
+Section: editors
+Priority: optional
+Homepage: https://github.com/tomswift98/notepad
+Description: Python clone of Microsoft's classic text editor
+ A plain text editor that looks and acts like the Notepad of Windows XP.
+END
+
+# compile the program once, and leave nothing behind when it is removed
+cat > "$build/DEBIAN/postinst" <<END
+#!/bin/sh
+set -e
+if [ "\$1" = configure ]; then py3compile -p $name || true; fi
+END
+cat > "$build/DEBIAN/prerm" <<END
+#!/bin/sh
+set -e
+py3clean -p $name || true
+END
+chmod 755 "$build/DEBIAN/postinst" "$build/DEBIAN/prerm"
+
+mkdir -p dist
+dpkg-deb --root-owner-group --build "$build" "dist/${name}_${version}_all.deb"

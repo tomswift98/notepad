@@ -88,6 +88,7 @@ class Interface(Frame):
         self.master.protocol('WM_DELETE_WINDOW', self.quit_application)
         if self.is_mac:
             self.master.createcommand('::tk::mac::Quit', self.quit_application)
+            self.master.createcommand('::tk::mac::OpenDocument', open_documents)  # from Finder
 
         # To make the text area auto resizable
         self.master.grid_rowconfigure(0, weight=1)
@@ -1123,6 +1124,12 @@ def open_file(*_):
         return
 
     open_path(path)
+
+
+def open_documents(*paths):
+    """Open the first of the files that a Mac hands over. There is only one window."""
+    if paths and confirm_close():
+        open_path(paths[0])
 
 
 def open_path(path):
