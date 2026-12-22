@@ -294,7 +294,7 @@ class LayoutTest(EditorTest):
     """Find, Replace and Go To are laid out in the units of Windows, which have to fit every font."""
 
     def test_nothing_is_cut_off(self):
-        for size in (8, 10, 14):
+        for size in (8, 9, 10, 14):
             app.font.nametofont('TkDefaultFont', self.window).config(size=size)
             for show in (app.notepad.show_find, app.notepad.show_find_replace, app.notepad.show_goto):
                 show()

@@ -974,11 +974,12 @@ class FindWindow(SearchDialog):
         self.add_match_case()
 
         # directional radiobutton
-        self.put(LabelFrame(self, text='Direction'), 107, 24, 68, 30)
+        self.put(LabelFrame(self, text='Direction'), 100, 24, 75, 30)
         up, down = (Radiobutton(self, text=text, variable=self.direction_up, value=value, anchor='w', padx=0, pady=0)
                     for text, value in (('Up', True), ('Down', False)))
-        self.put(up, 111, 37, 25, 12)
-        self.put(down, 138, 37, 35, 12)
+        # slightly wider than in Windows, because Tk needs more room
+        self.put(up, 104, 37, 28, 12)
+        self.put(down, 133, 37, 38, 12)
         look.add_alt_key(self, up, 0)
         look.add_alt_key(self, down, 0)
 
