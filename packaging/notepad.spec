@@ -9,16 +9,16 @@ root = os.path.dirname(SPECPATH)
 version = os.environ.get('VERSION', '0.0.0')
 
 
-def files(*names):
-    return [(os.path.join(root, name), '.') for name in names]
+def files(*names, folder='.'):
+    return [(os.path.join(root, folder, name), folder) for name in names]
 
 
-data = files('LICENSE', 'LICENSE-GPL-3.0', 'packaging/LICENSE-tkdnd')
+data = files('LICENSE', 'LICENSE-GPL-3.0') + [(os.path.join(root, 'packaging', 'LICENSE-tkdnd'), '.')]
 if sys.platform == 'win32':
-    data += files('notepad.ico', 'transparent.ico')
+    data += files('notepad.ico', 'transparent.ico', folder='images')
 else:
     data += files('notepad-icon.png', 'notepad-icon-48.png', 'message-info.png', 'message-warning.png',
-                  'message-error.png', 'file-icons.png')
+                  'message-error.png', 'file-icons.png', folder='images')
 
 a = Analysis([os.path.join(root, 'packaging', 'start.py')], pathex=[root], datas=data,
              excludes=['PIL', 'numpy', 'unittest', 'pydoc', 'test'])
@@ -38,7 +38,7 @@ if sys.platform == 'darwin':
     exe = EXE(pyz, a.scripts, exclude_binaries=True, name='Notepad', console=False, upx=False,
               target_arch=os.environ.get('MAC_ARCH') or None)
     folder = COLLECT(exe, a.binaries, a.datas, name='Notepad', upx=False)
-    app = BUNDLE(folder, name='Notepad.app', icon=os.path.join(root, 'notepad-icon.png'),
+    app = BUNDLE(folder, name='Notepad.app', icon=os.path.join(root, 'images', 'notepad-icon.png'),
                  bundle_identifier='io.github.tomswift98.notepad', version=version,
                  info_plist={
                      'CFBundleShortVersionString': version,
@@ -55,4 +55,4 @@ if sys.platform == 'darwin':
                  })
 else:
     exe = EXE(pyz, a.scripts, a.binaries, a.datas, name='notepad', console=False, upx=False,
-              icon=os.path.join(root, 'notepad.ico') if sys.platform == 'win32' else None)
+              icon=os.path.join(root, 'images', 'notepad.ico') if sys.platform == 'win32' else None)

@@ -32,7 +32,7 @@ class FontChooser(tkfontchooser.FontChooser):
         self.transient(self.master)
 
         if os.name == 'nt':
-            self.wm_iconbitmap(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'transparent.ico'))
+            self.wm_iconbitmap(os.path.join(look.IMAGES, 'transparent.ico'))
 
         self.resizable(False, False)
         self.protocol('WM_DELETE_WINDOW', self.quit)

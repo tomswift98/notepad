@@ -9,7 +9,7 @@ DARK_GRAY = '#808080'
 TROUGH = '#eae8e4'
 BLUE = '#0a246a'
 
-FOLDER = os.path.dirname(os.path.abspath(__file__))
+IMAGES = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'images')
 
 SCROLL_BAR_WIDTH = 17  # pixels at the usual 96 dots per inch, as in Windows XP
 ARROW_BORDER = 2  # pixels that a scroll bar is wider than its arrows
@@ -95,7 +95,7 @@ def use_classic_look(window):
     # Tk's own icons for message boxes are a light bulb and a red and white triangle
     for name, file in (('information', 'info'), ('warning', 'warning'), ('error', 'error')):
         try:
-            icon = PhotoImage(master=window, file=os.path.join(FOLDER, 'message-%s.png' % file))
+            icon = PhotoImage(master=window, file=os.path.join(IMAGES, 'message-%s.png' % file))
             times = icon_scale(window)
             window.tk.call('::tk::icons::' + name, 'configure', '-data', '', '-file', '')
             window.tk.call('::tk::icons::' + name, 'copy', icon, '-zoom', times, times, '-shrink')

@@ -38,7 +38,7 @@ jobs:
         run: |
           apt-get update
           apt-get install -y --no-install-recommends binutils ca-certificates cups-client dpkg-dev \
-            fonts-liberation libpangocairo-1.0-0 libpython3.11 libxcursor1 python3-tk python3-venv xauth xvfb
+            fonts-liberation gpg gpg-agent libpangocairo-1.0-0 libpython3.11 libxcursor1 python3-tk python3-venv xauth xvfb
           python3 -m venv /tmp/venv
           /tmp/venv/bin/pip install "$PYINSTALLER" "$TKDND"
       - name: Choose the version
@@ -53,6 +53,20 @@ jobs:
         run: |
           apt-get install -y ./dist/*.deb
           xvfb-run -a timeout 10 python-notepad || [ $? -eq 124 ]
+      # The same as on the Releases page, but from a folder, and with a key that is thrown away
+      - name: Check that apt can install it by name
+        run: |
+          apt-get remove -y python-notepad
+          export GNUPGHOME="$(mktemp -d)"
+          gpg --batch --passphrase '' --quick-generate-key 'Notepad test' ed25519 sign never
+          export APT_SIGNING_KEY="$(gpg --batch --armor --export-secret-keys)"
+          mkdir /tmp/source
+          cp dist/*.deb /tmp/source
+          packaging/build_apt_source.sh /tmp/source file:/tmp/source/
+          cp /tmp/source/python-notepad.sources /etc/apt/sources.list.d
+          apt-get update --error-on=any
+          apt-get install -y python-notepad
+          dpkg-query -W python-notepad | grep -F "$VERSION"
       - name: Pack
         run: |
           mkdir upload
@@ -129,10 +143,15 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
           path: files
           merge-multiple: true
+      - name: Make the release a source for apt
+        env:
+          APT_SIGNING_KEY: ${{ secrets.APT_SIGNING_KEY }}
+        run: packaging/build_apt_source.sh files
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
