@@ -12,6 +12,8 @@ import subprocess
 import tempfile
 from datetime import datetime
 
+import safefile
+
 INCH = 72.0
 MILLIMETER = INCH / 25.4
 
@@ -104,18 +106,23 @@ def wrap_line(line, width, measure):
     """Break a line where it reaches the edge of the paper, between words if possible."""
     line = line.expandtabs(8)
     rows = []
-    while line and measure(line) > width:
-        # measuring is slow, so do not try the whole of a very long line at first
+    start = 0
+    while True:
+        # Measuring is slow, so do not try all that is left of a very long line at first
         guess = 200
-        while guess < len(line) and measure(line[:guess]) <= width:
+        while start + guess < len(line) and measure(line[start:start + guess]) <= width:
             guess *= 2
-        length = fitting_length(line[:guess], width, measure)
-        if line[length:length + 1] not in ('', ' '):
-            length = line.rfind(' ', 0, length) + 1 or length
-        rows.append(line[:length].rstrip())
-        line = line[length:].lstrip(' ')
-    rows.append(line)
-    return rows
+        piece = line[start:start + guess]
+        if start + guess >= len(line) and (not piece or measure(piece) <= width):
+            rows.append(piece)
+            return rows
+        end = start + fitting_length(piece, width, measure)
+        if line[end:end + 1] not in ('', ' '):
+            end = line.rfind(' ', start, end) + 1 or end
+        rows.append(line[start:end].rstrip())
+        start = end
+        while line[start:start + 1] == ' ':
+            start += 1
 
 
 def paginate(text, setup, device):
@@ -476,6 +483,20 @@ def loses_characters(text):
     except UnicodeEncodeError:
         return True
     return False
+
+
+def print_to_file(path, *details):
+    """Like write_pdf, but leave the file as it is if there are no pages, or if something goes wrong."""
+    handle, temporary = tempfile.mkstemp(suffix='.pdf')
+    os.close(handle)
+    try:
+        drawn = write_pdf(temporary, *details)
+        if drawn:
+            with open(temporary, 'rb') as f:
+                safefile.write(path, f.read(), tempfile.gettempdir())
+    finally:
+        safefile.remove(temporary)
+    return drawn
 
 
 def write_pdf(path, text, name, setup, font, first=1, last=None):

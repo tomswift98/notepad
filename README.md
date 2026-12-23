@@ -99,6 +99,7 @@ Paste everything in `notepad-signing-key.asc` into the secret.
 | --- | --- |
 | [tkfontchooser.py](tkfontchooser.py), [fontpicker.py](fontpicker.py) | [GPL v3](LICENSE-GPL-3.0) or later |
 | [tkinterdnd2 and tkdnd](packaging/LICENSE-tkdnd), included in the downloads for drag and drop | MIT and Tcl license |
+| [Python, Tcl/Tk and other libraries](packaging/LICENSE-libraries), included in the downloads other than the .deb | their own, all free to pass on |
 | [notepad.py](notepad.py), [look.py](look.py), [filewindow.py](filewindow.py), [printing.py](printing.py), [safefile.py](safefile.py), [settings.py](settings.py), [textfile.py](textfile.py) and [tests](tests) | [GLWT](LICENSE), or GPL v3 or later. |
 
 The Font dialog is based on j4321's GPL code and the editor imports it, so the complete program is distributed under GPL v3 or later. If you only want the editor code, without the Font dialog, take it under GLWT.

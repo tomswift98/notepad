@@ -1,6 +1,7 @@
 """Checks encodings, the Save As window, starting with a file name, and remembering settings."""
 import json
 import os
+import signal
 import sys
 import tkinter
 import unittest
@@ -148,6 +149,18 @@ class CommandLineTest(EditorTest):
             app.main()
         self.window = app.notepad.master
         self.assertEqual(app.notepad.get_text(), 'hello')
+
+
+class LinkTest(EditorTest):
+    @unittest.skipIf(os.name == 'nt', 'needs links')
+    def test_creates_the_file_that_a_link_leads_to(self):
+        link, target = self.path('link.txt'), self.path('target.txt')
+        os.symlink('target.txt', link)
+        self.ask.return_value = YES
+        self.assertTrue(app.open_from_command_line([link]))
+        self.error.assert_not_called()
+        self.assertTrue(os.path.islink(link))
+        self.assertEqual((self.read(target), app.FILE), (b'', link))
 
 
 class PrintFromCommandLineTest(EditorTest):
@@ -338,6 +351,26 @@ class SettingsTest(EditorTest):
                     f.write(contents)
                 self.restart_without_saving()
                 self.assertEqual(app.notepad.fnt.cget('size'), 10)
+
+    def test_half_a_character_is_ignored(self):
+        os.makedirs(os.path.dirname(app.settings.PATH), exist_ok=True)
+        with open(app.settings.PATH, 'w') as f:
+            f.write(r'{"font_size": 12, "font_family": "\ud800", "header": "\ud800", "last_folder": "/a\udcff"}')
+        self.restart_without_saving()
+        self.assertEqual(app.notepad.fnt.cget('size'), 12)
+        self.assertEqual(app.notepad.page_setup.header, '&f')
+        self.assertEqual(app.notepad.last_folder, '/a\udcff')  # a real name on Linux
+
+    @unittest.skipIf(os.name == 'nt', 'needs a pipe with a name')
+    def test_a_pipe_in_place_of_the_settings(self):
+        os.makedirs(os.path.dirname(app.settings.PATH), exist_ok=True)
+        os.mkfifo(app.settings.PATH)
+        signal.signal(signal.SIGALRM, lambda *_: self.fail('it waits for the pipe'))
+        self.addCleanup(signal.alarm, 0)
+        signal.alarm(10)
+        self.assertEqual(app.settings.load(), {})
+        app.settings.save({'word_wrap': True})
+        self.assertEqual(app.settings.load(), {'word_wrap': True})
 
     def restart_without_saving(self):
         with mock.patch.object(app.settings, 'save'):

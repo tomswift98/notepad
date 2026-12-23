@@ -129,6 +129,71 @@ class ExactTest(EditorTest):
         self.assertEqual(self.read(path), b'\0b\0\n\0')
         self.assertEqual(self.ask_ok.call_count, 2)  # not again for the ones that were saved
 
+    def test_asks_about_a_pasted_or_typed_sign_when_another_one_is_gone(self):
+        def paste():
+            self.window.clipboard_clear()
+            self.window.clipboard_append('\u2400')
+            app.notepad.on_paste(None)
+
+        def type_it():
+            app.notepad.on_key(mock.Mock(char='\u2400'))
+            self.text.insert('insert', '\u2400')
+
+        path = self.path('a.txt', b'a\0b\n')
+        for add in (paste, type_it):
+            self.ask_ok.reset_mock()
+            self.path('a.txt', b'a\0b\n')
+            app.notepad.mark_saved()
+            self.open(path)
+            self.text.delete('1.1')
+            self.text.mark_set('insert', '1.2')
+            add()
+            self.assertFalse(app.save_file())
+            self.ask_ok.assert_called_once()
+            self.assertEqual(self.read(path), b'a\0b\n')
+        self.ask_ok.return_value = True
+        for _ in range(2):
+            self.assertTrue(app.save_file())
+        self.assertEqual(self.ask_ok.call_count, 2)  # once more, and not again after it was saved
+
+    def test_unicode_without_a_mark_does_not_get_one(self):
+        for encoding, codec in (('Unicode', 'utf-16-le'), ('Unicode big endian', 'utf-16-be')):
+            path = self.path('a.txt', 'key=1\n'.encode(codec))
+            self.assertTrue(app.open_path(path, encoding))
+            self.assertEqual(self.contents(), 'key=1\n')
+            app.save_file()
+            self.assertEqual(self.read(path), 'key=1\n'.encode(codec))
+            self.assertEqual(textfile.choice_for(app.ENCODING), encoding)
+
+            marked = self.path('b.txt', '\ufeffkey=1\n'.encode(codec))
+            self.assertTrue(app.open_path(marked, encoding))
+            app.save_file()
+            self.assertEqual((self.contents(), self.read(marked)), ('key=1\n', '\ufeffkey=1\n'.encode(codec)))
+            self.assertEqual(app.ENCODING, encoding)
+        self.assertEqual(textfile.decode(b'', 'Unicode'), ('', 'Unicode'))  # a new file, so with a mark
+
+    def test_a_file_that_does_not_fit_in_memory(self):
+        path = self.path('a.txt', b'x')
+        for command in (lambda: app.open_path(path), lambda: app.open_from_command_line([path])):
+            self.error.reset_mock()
+            with mock.patch.object(app, 'open', create=True) as fake:
+                fake.return_value.__enter__.return_value.read.side_effect = MemoryError
+                command()
+            self.assertIn('too large', self.error.call_args[0][1])
+        self.assertEqual(app.FILE, '')
+
+    def test_refuses_messages_of_the_kernel(self):
+        path = self.path('a.txt', b'x')
+        for real, refused in (('/proc/kmsg', True), ('/sys/kernel/debug/tracing/trace_pipe', True),
+                              ('/sys/kernel/tracing/per_cpu/cpu0/trace_pipe_raw', True),
+                              ('/proc/cpuinfo', False), ('/home/tom/trace_pipe', False)):
+            with self.subTest(real), mock.patch.object(safefile, 'follow_links', return_value=real):
+                if refused:
+                    with self.assertRaises(OSError):
+                        safefile.check_kind(path)
+                else:
+                    safefile.check_kind(path)
+
     def test_new_document_forgets_the_old_one(self):
         self.open(self.path('a.txt', b'one\r\ntwo\n\0'))
         app.new_file()
@@ -142,6 +207,20 @@ class ExactTest(EditorTest):
         app.notepad.on_paste(None)
         app.save_file()
         self.assertEqual(self.read(path), b'one\ntwo\nx\n')
+
+    def test_line_endings_pasted_with_a_middle_click(self):
+        path = self.path('a.txt', b'x\ny\n')
+        self.open(path)
+        self.text.tag_add('sel', '2.0', '2.1')
+        with mock.patch.object(app.notepad, 'selection_get', return_value='one\r\ntwo\r\n'):
+            self.text.event_generate('<<PasteSelection>>', x=1, y=1)
+        self.window.update()
+        self.assertEqual(self.contents(), 'one\ntwo\nx\ny\n')
+        self.assertEqual(self.text.get('sel.first', 'sel.last'), 'y')
+        app.save_file()
+        self.assertEqual(self.read(path), b'one\ntwo\nx\ny\n')
+        self.text.edit_undo()
+        self.assertEqual(self.contents(), 'x\ny\n')
 
 
 class MixedLinesTest(unittest.TestCase):
@@ -161,6 +240,19 @@ class MixedLinesTest(unittest.TestCase):
             self.assertEqual(pieces[0], [line for line, _ in kept] + ['end'])
             for (line, ending), found in zip(kept, pieces[1]):
                 self.assertIn(found, (ending,) if ending else ('\n', '\r\n', '\r'), line)
+
+    def test_a_moved_line_keeps_its_ending(self):
+        chance = random.Random(2)
+        for _ in range(300):
+            lines = [('line %d' % i, chance.choice(('\n', '\r\n'))) for i in range(chance.randrange(3, 30))]
+            memory = textfile.MixedLines(''.join(map(''.join, lines)))
+            line = lines.pop(chance.randrange(len(lines)))
+            lines.insert(chance.randrange(len(lines) + 1), line)
+            self.assertEqual(memory.restore(''.join(line + '\n' for line, _ in lines)), ''.join(map(''.join, lines)))
+
+    def test_equal_lines_that_were_moved(self):
+        memory = textfile.MixedLines('a\nb\n}\r\n}\r\nc\nd\n')
+        self.assertEqual(memory.restore('}\n}\na\nb\nc\nd\n'), '}\r\n}\r\na\nb\nc\nd\n')
 
     def test_large_file(self):
         lines = ['value %d' % (i % 1000 if i % 3 else i) for i in range(100000)]
@@ -192,6 +284,25 @@ class OtherProgramTest(EditorTest):
         self.write('again')
         self.assertTrue(app.save_file())
         self.assertEqual(self.ask_ok.call_count, 2)
+
+    def test_notices_a_change_while_another_question_is_open(self):
+        path = self.path('a.txt', b'caf\xe9\n')
+        self.open(path)
+        self.text.insert('1.0', '\u4e2d')
+        questions = []
+
+        def answer(_, message, **__):
+            questions.append(message)
+            if 'question marks' in message:
+                self.path('a.txt', b'theirs')
+                return True
+            return False
+
+        self.ask_ok.side_effect = answer
+        self.assertFalse(app.save_file())
+        self.assertEqual(self.read(path), b'theirs')
+        self.assertEqual(len(questions), 2)
+        self.assertIn('Another program', questions[1])
 
     def test_does_not_ask_without_a_reason(self):
         path = self.path('a.txt', b'one')
@@ -303,6 +414,49 @@ class SafeFileTest(EditorTest):
         self.open(os.path.join(self.folder, 'b.txt'))
         self.warning.assert_called_once()
 
+    def test_tells_where_the_old_contents_are_if_what_is_left_is_not_text(self):
+        for mark, codec, rest in ((b'\xef\xbb\xbf', 'utf-8', b'a'), (b'\xff\xfe', 'utf-16-le', b'\x3d\xd8')):
+            old = mark + '\u6f22\u5b57'.encode(codec)
+            path = self.path('a.txt', old)
+            self.crash_while_saving(path, mark + rest)
+            copy, = self.leftovers()
+            self.error.reset_mock()
+            self.assertFalse(app.open_path(path))
+            self.error.assert_called_once()
+            self.assertIn(copy, self.error.call_args[0][1])
+            self.assertEqual(self.read(os.path.join(self.folder, copy)), old)
+            os.unlink(os.path.join(self.folder, copy))
+
+    def test_an_incomplete_copy_is_not_called_the_old_contents(self):
+        class Crash(BaseException):
+            pass
+
+        def crash(f, data):
+            f.write(data[:4])
+            f.flush()
+            raise Crash
+
+        path = self.path('a.txt', b'precious')
+        with self.elsewhere, mock.patch.object(safefile, 'write_all', side_effect=crash):
+            with self.assertRaises(Crash):
+                safefile.write(path, b'new', os.path.dirname(app.settings.PATH))
+        self.assertEqual(len(self.leftovers()), 1)
+        self.open(path)
+        self.assertEqual(self.contents(), 'precious')
+        self.warning.assert_not_called()
+
+    @unittest.skipIf(os.name == 'nt', 'Windows has no owners like these')
+    def test_folders_made_with_sudo_belong_to_the_user(self):
+        path = os.path.join(self.folder, 'config', 'python-notepad', 'settings.json')
+        owner = os.stat(self.folder)
+        with mock.patch.object(app.settings, 'PATH', path), mock.patch.object(safefile.os, 'geteuid', return_value=0), \
+                mock.patch.object(safefile.os, 'chown') as chown:
+            app.settings.save({'word_wrap': True})
+            self.assertEqual(app.settings.load(), {'word_wrap': True})
+        folder = os.path.dirname(path)
+        self.assertEqual([call[0] for call in chown.call_args_list], [
+            (name, owner.st_uid, owner.st_gid) for name in (os.path.dirname(folder), folder, path + '.new')])
+
     def test_a_copy_that_is_not_needed_goes_away(self):
         path = self.path('a.txt', b'precious')
         self.crash_while_saving(path, b'')
@@ -370,6 +524,22 @@ class SafeFileTest(EditorTest):
             with mock.patch.object(safefile, 'copy_properties', side_effect=OSError(errno.EPERM, 'no')):
                 safefile.write(path, b'new', self.spare)
         self.assertEqual((self.read(path), self.leftovers()), (b'new', []))
+
+    @unittest.skipUnless(LINUX, 'files are only swapped on Linux')
+    def test_a_full_disk_still_takes_a_shorter_text(self):
+        real = safefile.write_all
+        for data, fits in ((b'short', True), (b'longer than before', False)):
+            path = self.path('a.txt', b'precious')
+            # no room for a second file, but there is for writing in place
+            answers = [OSError(errno.ENOSPC, 'full')] + [mock.DEFAULT] * 5
+            with mock.patch.object(safefile, 'may_be_replaced', return_value=True), \
+                    mock.patch.object(safefile, 'write_all', wraps=real, side_effect=answers):
+                if fits:
+                    safefile.write(path, data, self.spare)
+                else:
+                    with self.assertRaises(OSError):
+                        safefile.write(path, data, self.spare)
+            self.assertEqual((self.read(path), self.leftovers()), (data if fits else b'precious', []))
 
     @unittest.skipIf(os.name == 'nt', 'needs the permissions of Linux and Mac')
     def test_keeps_links_and_permissions(self):

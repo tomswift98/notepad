@@ -22,6 +22,10 @@ import look
 import tkfontchooser  # file taken 11/4/2019
 
 
+# Far more than anyone needs. On Linux, Tk ends the whole program for letters that the screen has no memory for.
+LARGEST_SIZE = 1000
+
+
 class FontChooser(tkfontchooser.FontChooser):
     def __init__(self, master, font_dict=None, text='AaBbYyZz', title='Font', **kwargs):
 
@@ -238,7 +242,7 @@ class FontChooser(tkfontchooser.FontChooser):
     def change_font_size(self, *_):
         """Show the typed size in the sample, as soon as it is a usable one."""
         size = self.var_size.get()
-        if size.isdigit() and int(size) > 0:
+        if usable_size(size):
             self.preview_font.configure(size=int(size))
 
     # The arrow keys move through the lists from the entry above them, and stop at either end
@@ -268,8 +272,8 @@ class FontChooser(tkfontchooser.FontChooser):
     def ok(self):
         """Use what the entries say, or explain what is wrong with them."""
         size = self.var_size.get()
-        if not size.isdigit() or int(size) == 0:
-            messagebox.showinfo('Font', 'Size must be a number.', parent=self)
+        if not usable_size(size):
+            messagebox.showinfo('Font', 'Size must be a number from 1 to %d.' % LARGEST_SIZE, parent=self)
             self.entry_size.focus_set()
             return
         if self.entry_family.get().replace(' ', '\\ ') not in self.fonts:
@@ -281,6 +285,10 @@ class FontChooser(tkfontchooser.FontChooser):
         # what was chosen, and not actual(), which is what this screen could make of it
         self.res = self.preview_font.configure()
         self.quit()
+
+
+def usable_size(text):
+    return text.isdecimal() and 1 <= int(text) <= LARGEST_SIZE
 
 
 def search_fonts(*_):

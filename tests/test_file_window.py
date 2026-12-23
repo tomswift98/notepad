@@ -1,10 +1,15 @@
 """Checks the Open and Save As windows that are used on Linux."""
+import io
 import os
+import signal
+import threading
 import unittest
 from unittest import mock
 
 import filewindow
 from support import EditorTest, app
+
+mounted_drives = filewindow.mounted_drives  # the tests of the window replace it
 
 TYPES = [('Text Documents', '*.txt'), ('All Files', '*')]
 
@@ -415,6 +420,141 @@ class FileWindowTest(EditorTest):
         app.notepad.last_folder = None
         app.notepad.load_settings()
         self.assertEqual(app.notepad.last_folder, os.path.dirname(saved))
+
+    # --- names and places that are out of the ordinary
+
+    def test_two_slashes(self):
+        self.document('a.txt')
+        signal.signal(signal.SIGALRM, lambda *_: self.fail('it goes on forever'))
+        self.addCleanup(signal.alarm, 0)
+        signal.alarm(20)
+
+        def action(window):
+            self.assertEqual(window.location, self.documents)
+            for name, folder in (('//', '/'), ('/' + self.home, self.home)):
+                window.name.set(name)
+                window.accept()
+                self.assertEqual(window.location, folder)
+            window.name.set('/' + self.documents + '/a.txt')
+            window.accept()
+        self.assertEqual(self.use(action, initialdir='/' + self.documents), os.path.join(self.documents, 'a.txt'))
+
+    def test_names_with_spaces_or_quotes_around_them(self):
+        for name in ('a.txt', ' a.txt', 'a.txt ', '"a.txt"'):
+            self.document(name)
+
+        def pick(name, *steps):
+            def action(window):
+                window.type_box.current(1)
+                window.on_type(None)
+                self.choose(window, name)
+                for step in steps:
+                    step(window)
+                window.accept()
+            return action
+
+        def change_filter(window):
+            window.type_box.current(0)
+            window.on_type(None)
+
+        for name in (' a.txt', 'a.txt ', '"a.txt"'):
+            for steps in ((), (filewindow.FileWindow.refresh,), (change_filter,)):
+                self.assertEqual(self.use(pick(name, *steps)), os.path.join(self.documents, name))
+        for name in (' a.txt', 'a.txt '):
+            self.assertEqual(self.enter(name), os.path.join(self.documents, name))
+        self.assertEqual(self.enter('  a.txt'), os.path.join(self.documents, 'a.txt'))
+
+    def test_picked_file_is_forgotten_in_another_folder(self):
+        self.document('a.txt')
+
+        def action(window):
+            self.choose(window, 'a.txt')
+            window.go_up()
+            window.accept()
+        self.assertEqual(self.use(action), '')
+        self.warning.assert_called_once()
+
+    def test_drives_with_odd_names(self):
+        mounts = ('/dev/sdb1 /media/tom/My\u00a0Disk vfat rw 0 0\n/dev/sdc1 /media/tom/a\\040b ext4 rw 0 0\n'
+                  '/dev/sdd1 /media/tom/\u3000 ext4 rw 0 0\nserver:/x /net/share nfs4 rw 0 0\n')
+        with mock.patch.object(filewindow, 'open', create=True, side_effect=lambda *_, **__: io.StringIO(mounts)), \
+                mock.patch.object(filewindow.os, 'listdir', return_value=[]):
+            self.assertEqual(mounted_drives(), ['/media/tom/My\u00a0Disk', '/media/tom/a b', '/media/tom/\u3000',
+                                                '/net/share'])
+
+    def lose_the_drive(self, *gone):
+        """Let looking at some paths take forever, like on a network drive that is gone."""
+        forever = threading.Event()
+        self.addCleanup(forever.set)
+
+        def wrap(module, name):
+            real = getattr(module, name)
+
+            def look(path, *arguments, **options):
+                if isinstance(path, str) and path.startswith(gone):
+                    if threading.current_thread() is threading.main_thread():
+                        self.fail('%s would freeze Notepad' % name)
+                    forever.wait(30)
+                return real(path, *arguments, **options)
+            patcher = mock.patch.object(module, name, look)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+        for name in ('isdir', 'isfile', 'exists', 'lexists'):
+            wrap(os.path, name)
+        for name in ('scandir', 'stat'):
+            wrap(os, name)
+        for name, value in (('PATIENCE', 0.3), ('PATIENCE_FOR_ONE', 0.2), ('no_answer', {})):
+            patcher = mock.patch.object(filewindow, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def test_a_drive_that_does_not_answer(self):
+        gone = os.path.join(self.folder, 'drive')
+        self.lose_the_drive(gone)
+
+        def action(window):
+            self.assertEqual(window.location, self.home)  # rather than the folder used last
+            window.go(gone)
+            self.assertEqual(self.warning.call_count, 1)
+            self.assertIn('not accessible', self.warning.call_args[0][1])
+            for name in (gone, os.path.join(gone, 'a.txt'), os.path.join(gone, '*.log')):
+                self.warning.reset_mock()
+                window.name.set(name)
+                window.accept()
+                self.assertEqual(window.location, self.home)
+                self.warning.assert_called_once()
+        for save in (False, True):
+            self.warning.reset_mock()
+            self.assertEqual(self.use(action, save=save, initialdir=gone), '')
+
+    def test_a_drive_that_goes_away_after_a_file_is_picked(self):
+        path = self.document('a.txt')
+
+        def action(window):
+            self.choose(window, 'a.txt')
+            self.lose_the_drive(path)
+            window.accept()
+            self.assertTrue(window.winfo_exists())
+            self.assertIn('not accessible', self.warning.call_args[0][1])
+        self.assertEqual(self.use(action), '')
+
+    def test_links_to_a_drive_that_does_not_answer(self):
+        self.document('a.txt')
+        os.symlink('a.txt', os.path.join(self.documents, 'c.txt'))
+        os.symlink('Letters', os.path.join(self.documents, 'More'))
+        gone = [os.path.join(self.documents, name) for name in ('b1', 'b2.txt')]
+        for name in gone:
+            os.symlink('nowhere', name)
+        self.lose_the_drive(*gone)
+
+        def action(window):
+            for view in ('List', 'Details'):
+                window.shows_details.set(view)
+                window.change_view()
+                window.refresh()
+                self.assertEqual(self.names(window), ['Letters', 'More', 'a.txt', 'c.txt'])
+        self.use(action)
 
 
 if __name__ == '__main__':
