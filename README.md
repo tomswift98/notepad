@@ -42,12 +42,24 @@ git tag v1.0
 git push origin v1.0
 ```
 
+## Line endings and system files
+Every file keeps its own line endings, encoding, permissions and links, also when it has a mix of line endings. Only what you edit changes. New files get the line endings of the system that Notepad runs on. The status bar shows which kind a file has. If saving fails, for example because the disk is full, the file stays what it was.
+
+To edit a file that belongs to the system on Linux, let `sudoedit` start Notepad. Notepad then runs as you, and only the finished file is copied with extra rights:
+```bash
+SUDO_EDITOR=python-notepad sudoedit /etc/hosts
+```
+
 ## Files
 [notepad.py](notepad.py) - Main program, execute this to start
 
 [look.py](look.py) - Colors, scroll bars and window positions like those of old Notepad
 
+[filewindow.py](filewindow.py) - The Open and Save As windows on Linux
+
 [printing.py](printing.py) - Page layout and printing on Linux, Mac and Windows
+
+[safefile.py](safefile.py) - Saves files without risking what was in them
 
 [settings.py](settings.py) - Remembers settings between sessions
 
@@ -81,6 +93,6 @@ git push origin v1.0
 | --- | --- |
 | [tkfontchooser.py](tkfontchooser.py), [fontpicker.py](fontpicker.py) | [GPL v3](LICENSE-GPL-3.0) or later |
 | [tkinterdnd2 and tkdnd](packaging/LICENSE-tkdnd), included in the downloads for drag and drop | MIT and Tcl license |
-| [notepad.py](notepad.py), [look.py](look.py), [printing.py](printing.py), [settings.py](settings.py), [textfile.py](textfile.py) and [tests](tests) | [GLWT](LICENSE), or GPL v3 or later. |
+| [notepad.py](notepad.py), [look.py](look.py), [filewindow.py](filewindow.py), [printing.py](printing.py), [safefile.py](safefile.py), [settings.py](settings.py), [textfile.py](textfile.py) and [tests](tests) | [GLWT](LICENSE), or GPL v3 or later. |
 
 The Font dialog is based on j4321's GPL code and the editor imports it, so the complete program is distributed under GPL v3 or later. If you only want the editor code, without the Font dialog, take it under GLWT.

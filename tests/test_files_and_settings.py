@@ -2,7 +2,7 @@
 import json
 import os
 import sys
-import tkinter.filedialog
+import tkinter
 import unittest
 from unittest import mock
 
@@ -29,6 +29,22 @@ class EncodingTest(EditorTest):
         app.new_file()
         self.assertEqual(app.ENCODING, textfile.DEFAULT)
 
+    def test_detects_the_encoding_from_the_start_of_a_file(self):
+        for data, encoding in ((b'plain', textfile.DEFAULT), (b'caf\xe9', 'ANSI'), (b'caf\xc3\xa9', 'UTF-8'),
+                               (b'x' * 99999 + b'\xc3\xa9', textfile.DEFAULT), (b'\xff\xfea\0', 'Unicode'),
+                               (b'\xef\xbb\xbfa', textfile.UTF_8_MARKED)):
+            with self.subTest(data[-5:]):
+                self.assertEqual(textfile.detect(self.path('a.txt', data)), encoding)
+        self.assertEqual(textfile.detect(self.path('gone.txt')), textfile.DEFAULT)
+
+    def test_reads_a_file_in_a_chosen_encoding(self):
+        self.assertEqual(textfile.decode(b'caf\xc3\xa9', 'ANSI'), ('caf\u00c3\u00a9', 'ANSI'))
+        self.assertEqual(textfile.decode(b'\xef\xbb\xbfa', 'UTF-8'), ('a', textfile.UTF_8_MARKED))
+        self.assertEqual(textfile.decode(b'\xff\xfea\0', 'Unicode'), ('a', 'Unicode'))
+        self.assertTrue(app.open_path(self.path('a.txt', b'keep')))
+        self.assertFalse(app.open_path(self.path('b.txt', b'caf\xe9'), 'UTF-8'))
+        self.assertEqual(self.contents(), 'keep')
+
     def save_as(self, encoding, name='out.txt'):
         path = self.path(name)
         with mock.patch.object(app, 'ask_save_name', return_value=(path, encoding)):
@@ -54,7 +70,7 @@ class EncodingTest(EditorTest):
 
 
 class SaveWindowTest(EditorTest):
-    """The list of encodings in the Save As window."""
+    """The list of encodings in the Save As window. The one of Linux is in test_file_window.py."""
 
     def test_file_types_name_the_encodings_outside_linux(self):
         def choose(**options):
@@ -70,37 +86,6 @@ class SaveWindowTest(EditorTest):
             variable = mock.patch.object(app, 'StringVar', lambda master, value: tkinter.StringVar(self.window, value))
             with variable:
                 self.assertEqual(app.ask_save_name(), ('a.txt', 'Unicode'))
-
-    def test_the_real_window_on_linux(self):
-        if self.window.tk.call('tk', 'windowingsystem') != 'x11':
-            self.skipTest('the Save As window belongs to the system here')
-        app.asksaveasfilename = tkinter.filedialog.asksaveasfilename  # undone when the patch stops
-        rows = app.EncodingList.ROWS
-        call = self.window.tk.call
-        path = self.path('real.txt')
-        seen = []
-
-        def use():
-            if not int(call('winfo', 'exists', rows + '.encoding')):
-                self.window.after(50, use)
-                return
-            seen.append(call(rows + '.encoding', 'get'))
-            call(rows + '.encoding', 'set', 'Unicode')
-            call(rows + '.ent', 'delete', 0, 'end')
-            call(rows + '.ent', 'insert', 0, path)
-            call(rows + '.ok', 'invoke')
-
-        self.write('hi')
-        self.window.after(50, use)
-        self.assertTrue(app.save_file_as())
-        self.assertEqual(seen, ['UTF-8'])
-        self.assertEqual(self.read(path), b'\xff\xfeh\0i\0')
-        self.assertEqual(int(call('winfo', 'exists', rows + '.encoding')), 0)
-
-        # and once more, cancelled at once
-        self.window.after(50, lambda: call(rows + '.cancel', 'invoke'))
-        self.assertFalse(app.save_file_as())
-        self.assertEqual(app.ENCODING, 'Unicode')
 
 
 class CommandLineTest(EditorTest):

@@ -16,12 +16,13 @@ from datetime import datetime
 from tkinter import Frame, Text, LabelFrame, Menu, Button, Checkbutton, Radiobutton, Label, Entry, font, \
     BooleanVar, IntVar, PhotoImage, TclError, Tk, HORIZONTAL, VERTICAL, WORD, SUNKEN, INSERT, NONE, END, \
     Toplevel, messagebox, Spinbox, Listbox, StringVar, Canvas, SEL_FIRST, SEL_LAST, NORMAL, DISABLED
-from tkinter.filedialog import askopenfilename
-from tkinter.filedialog import asksaveasfilename
+from tkinter import ttk
 from tkinter.ttk import Combobox, Sizegrip
 import fontpicker
 import look
+from filewindow import askopenfilename, asksaveasfilename
 import printing
+import safefile
 import settings
 import textfile
 
@@ -50,6 +51,8 @@ class Interface(Frame):
         self.match_length = IntVar(self)
 
         self.page_setup = printing.PageSetup(system_language())
+
+        self.last_folder = None  # for the Open and Save As windows on Linux
 
         self.load_settings()
 
@@ -166,7 +169,7 @@ class Interface(Frame):
         self.file_menu.add_command(label='Print...', underline=0, accelerator=self.shortcut_label('P'),
                                    command=self.show_print)
         self.file_menu.add_separator()
-        self.file_menu.add_command(label='Exit', underline=1, command=self.quit_application)
+        self.file_menu.add_command(label='Exit', underline=1, command=self.quit_from_menu)
 
         # Edit Menu
         self.menu_bar.add_cascade(label='Edit', underline=0, menu=self.edit_menu)
@@ -254,13 +257,15 @@ class Interface(Frame):
             self.text_area.config(font=self.fnt)
 
     def __build_status_bar(self):
-        # An empty part and one with the position, which takes up the last quarter
+        # An empty part, the position, and the line endings, which are the one thing borrowed from Windows 10
         self.status_bar = Frame(self.master)
-        for column, weight in ((0, 3), (1, 1)):
+        for column, weight in ((0, 2), (1, 1), (2, 1)):
             self.status_bar.grid_columnconfigure(column, weight=weight, uniform='part')
         Label(self.status_bar, bd=1, relief=SUNKEN).grid(row=0, column=0, sticky='nsew', padx=(0, 2))
         self.position = Label(self.status_bar, text='  Ln 1, Col 1', bd=1, relief=SUNKEN, anchor='w', width=1)
-        self.position.grid(row=0, column=1, sticky='nsew')
+        self.position.grid(row=0, column=1, sticky='nsew', padx=(0, 2))
+        self.line_ending = Label(self.status_bar, bd=1, relief=SUNKEN, anchor='w', width=1)
+        self.line_ending.grid(row=0, column=2, sticky='nsew')
 
         # For resizing the window, in the corner of the scroll bars or of the status bar. A Mac has none.
         self.grips = []
@@ -375,6 +380,11 @@ class Interface(Frame):
 
         self.text_area.bind(sequence, run)
 
+    def quit_from_menu(self):
+        # Tk crashes if the menu is gone before it is done with it. A program that waits for Notepad, such as
+        # crontab -e, then throws the text away.
+        self.after(1, self.quit_application)
+
     def quit_application(self):
         if not confirm_close():
             return
@@ -408,6 +418,13 @@ class Interface(Frame):
 
         self.window_size = {name: settings.number(values, 'window_' + name, -100000, 100000)
                             for name in ('width', 'height', 'x', 'y')}
+
+        self.last_folder = settings.text(values, 'last_folder')
+
+    def remember_folder(self, path):
+        """Note where a file was opened or saved. Only Linux needs it, the others keep track by themselves."""
+        if look.is_x11(self):
+            self.last_folder = os.path.dirname(os.path.abspath(path))
 
     def restore_window(self):
         width, height, x, y = (self.window_size[name] for name in ('width', 'height', 'x', 'y'))
@@ -458,6 +475,8 @@ class Interface(Frame):
         for name, value in self.window_size.items():
             if value is not None:
                 values['window_' + name] = value
+        if self.last_folder:
+            values['last_folder'] = self.last_folder
         settings.save(values)
 
     def undo(self, *_):
@@ -487,6 +506,7 @@ class Interface(Frame):
         self.show_selection()
 
     def update_status_bar(self):
+        self.line_ending.config(text='  ' + textfile.describe_line_ending(LINE_ENDING, MIXED_LINES))
         row, col = map(int, self.text_area.index(INSERT).split('.'))
         self.position.config(text='  Ln %d, Col %d' % (row, col + 1))
 
@@ -541,7 +561,7 @@ class Interface(Frame):
     def on_paste(self, _):
         """Paste over the selection. On Linux, Tk would keep the selected text."""
         try:
-            self.insert_text(self.clipboard_get().replace('\r\n', '\n'))
+            self.insert_text(self.clipboard_get().replace('\r\n', '\n').replace('\r', '\n'))
         except TclError:
             log.info('nothing to paste')
         return 'break'
@@ -781,9 +801,21 @@ class Dialog(Toplevel):
         self.bind('<KP_Enter>', self.on_enter)
         self.bind('<Escape>', self.quit)
 
+    def set_size(self, width, height):
+        """Set the size in dialog units, for a window that is laid out with put()."""
+        x_unit, y_unit = look.dialog_units(self)
+        self.config(width=round(width * x_unit), height=round(height * y_unit))
+
+    def put(self, widget, x, y, width, height):
+        """Place something in the window, in dialog units like in Windows."""
+        x_unit, y_unit = look.dialog_units(self)
+        widget.place(x=round(x * x_unit), y=round(y * y_unit), width=round(width * x_unit),
+                     height=round(height * y_unit))
+        return widget
+
     def on_enter(self, _):
         focused = self.focus_get()
-        button = focused if isinstance(focused, Button) else self.main_button
+        button = focused if isinstance(focused, (Button, ttk.Button)) else self.main_button
         button.invoke()
         return 'break'
 
@@ -796,22 +828,18 @@ class GotoWindow(Dialog):
     def __init__(self, master, **kwargs):
         Dialog.__init__(self, master, 'Go To Line', **kwargs)
 
-        label = Label(self, text='Line Number:')
-        label.grid(row=0, column=0, sticky='nw', pady=(10, 0), padx=5)
-        self.entry_line = self.first_field = Entry(self, width=35)
+        label = Label(self, text='Line Number:', anchor='w', padx=0, pady=0)
+        self.set_size(130, 56)
+        self.put(label, 10, 7, 68, 10)
+        self.entry_line = self.first_field = self.put(Entry(self), 10, 19, 110, 12)
         self.entry_line.insert(0, master.text_area.index(INSERT).split('.')[0])
         self.entry_line.selection_range(0, END)
-        self.entry_line.grid(row=1, column=0, columnspan=2, sticky='new', padx=5, pady=(0, 10))
         self.entry_line.focus()
         look.add_alt_key(self, label, 0, self.entry_line)
 
         # go to, cancel buttons
-        self.button_box = Frame(self)
-        self.main_button = Button(self.button_box, text='Go To', command=self.goto)
-        self.main_button.grid(row=0, column=0, padx=0, pady=(0, 5), sticky='e')
-        Button(self.button_box, text='Cancel',
-               command=self.quit).grid(row=0, column=1, padx=(5, 10), pady=(0, 5), sticky='e')
-        self.button_box.grid(column=1, row=2)
+        self.main_button = self.put(ttk.Button(self, text='Go To', default='active', command=self.goto), 35, 35, 40, 14)
+        self.put(ttk.Button(self, text='Cancel', default='normal', command=self.quit), 80, 35, 40, 14)
 
     def goto(self):
         text_area = self.master.text_area
@@ -836,40 +864,50 @@ class GotoWindow(Dialog):
 
 
 class SearchDialog(Dialog):
-    """What Find and Replace have in common."""
+    """What Find and Replace have in common. The sizes are those of Windows, in dialog units."""
+
+    SIZE = BOX = BUTTONS = MATCH_CASE = None  # set by subclasses
 
     def __init__(self, master, title, **kwargs):
         Dialog.__init__(self, master, title, **kwargs)
+        self.set_size(*self.SIZE)
 
         self.match_case = BooleanVar(self, master.search_match_case)
 
-        label = Label(self, text='Find what:', anchor='w')
-        label.grid(row=1, column=1, sticky='new', pady=(12, 10), padx=(5, 10))
+        label = self.add_label('Find what:', 8)
         # exportselection would clear the match selected in the document
-        self.entry_find = self.first_field = Entry(self, width=25, exportselection=False)
+        self.entry_find = self.first_field = self.add_box(7)
         self.entry_find.insert(0, master.search_string)
         self.entry_find.selection_range(0, END)
-        self.entry_find.grid(row=1, column=2, columnspan=2, sticky='new', padx=(0, 0), pady=(10, 10))
         self.entry_find.focus()
         look.add_alt_key(self, label, 2, self.entry_find)
 
-        self.button_frame = Frame(self)
-        self.button_frame.grid(row=1, column=4, rowspan=4, pady=(10, 0), padx=(10, 5), sticky='ne')
+        self.buttons = []
         self.main_button = self.add_button('Find Next', self.find, 0)
+        self.main_button.config(default='active')
         self.search_buttons = [self.main_button]  # only usable when there is something to search for
 
         self.entry_find.config(validate='key', validatecommand=(self.register(self.on_edit), '%P'))
 
+    def add_label(self, text, y):
+        return self.put(Label(self, text=text, anchor='w', padx=0, pady=0), 4, y, self.BOX[0] - 5, 10)
+
+    def add_box(self, y):
+        x, width = self.BOX
+        return self.put(Entry(self, exportselection=False), x, y, width, 12)
+
     def add_button(self, text, command, alt_key=None):
-        button = Button(self.button_frame, text=text, command=command)
-        button.grid(column=0, padx=5, pady=(0, 5), sticky='new')
+        x, y, step = self.BUTTONS
+        button = ttk.Button(self, text=text, default='normal', command=command)
+        self.put(button, x, y + step * len(self.buttons), 50, 14)
+        self.buttons.append(button)
         if alt_key is not None:
             look.add_alt_key(self, button, alt_key)
         return button
 
-    def add_match_case(self, row):
-        check = Checkbutton(self, text='Match case', variable=self.match_case)
-        check.grid(row=row, column=1, sticky='sw', padx=5, pady=10, columnspan=2)
+    def add_match_case(self):
+        check = Checkbutton(self, text='Match case', variable=self.match_case, anchor='w', padx=0, pady=0)
+        self.put(check, *self.MATCH_CASE, 64, 12)
         look.add_alt_key(self, check, 6)
 
     def on_edit(self, new_text):
@@ -890,19 +928,22 @@ class SearchDialog(Dialog):
 
 
 class FindReplaceWindow(SearchDialog):
+    SIZE = 230, 78
+    BOX = 54, 114  # left and width
+    BUTTONS = 174, 5, 17  # left, top and distance
+    MATCH_CASE = 4, 58
+
     def __init__(self, master, **kwargs):
         SearchDialog.__init__(self, master, 'Replace', **kwargs)
 
-        label = Label(self, text='Replace with:', anchor='w')
-        label.grid(row=2, column=1, sticky='new', pady=(6, 10), padx=(5, 10))
-        self.entry_replace = Entry(self, width=25, exportselection=False)
-        self.entry_replace.grid(row=2, column=2, columnspan=2, sticky='new', padx=(0, 0), pady=(5, 10))
+        label = self.add_label('Replace with:', 26)
+        self.entry_replace = self.add_box(25)
         look.add_alt_key(self, label, 2, self.entry_replace)
 
         self.search_buttons.append(self.add_button('Replace', self.replace, 0))
         self.search_buttons.append(self.add_button('Replace All', self.replace_all, 8))
         self.add_button('Cancel', self.quit)
-        self.add_match_case(row=3)
+        self.add_match_case()
         self.enable_buttons(self.entry_find.get())
 
     def remember_search(self):
@@ -919,21 +960,26 @@ class FindReplaceWindow(SearchDialog):
 
 
 class FindWindow(SearchDialog):
+    SIZE = 236, 62
+    BOX = 47, 128
+    BUTTONS = 182, 5, 18
+    MATCH_CASE = 4, 42
+
     def __init__(self, master, **kwargs):
         SearchDialog.__init__(self, master, 'Find', **kwargs)
 
         self.direction_up = BooleanVar(self, master.search_up)
 
         self.add_button('Cancel', self.quit)
-        self.add_match_case(row=2)
+        self.add_match_case()
 
         # directional radiobutton
-        self.direction_box = LabelFrame(self, text='Direction')
-        self.direction_box.grid(row=2, column=3, sticky='ne', pady=(0, 10))
-        up = Radiobutton(self.direction_box, text='Up', variable=self.direction_up, value=True)
-        up.grid(row=1, column=1, padx=5)
-        down = Radiobutton(self.direction_box, text='Down', variable=self.direction_up, value=False)
-        down.grid(row=1, column=2, padx=(0, 5))
+        self.put(LabelFrame(self, text='Direction'), 100, 24, 75, 30)
+        up, down = (Radiobutton(self, text=text, variable=self.direction_up, value=value, anchor='w', padx=0, pady=0)
+                    for text, value in (('Up', True), ('Down', False)))
+        # slightly wider than in Windows, because Tk needs more room
+        self.put(up, 104, 37, 28, 12)
+        self.put(down, 133, 37, 38, 12)
         look.add_alt_key(self, up, 0)
         look.add_alt_key(self, down, 0)
 
@@ -995,7 +1041,9 @@ class PageSetupWindow(Dialog):
 
         preview_box = LabelFrame(self, text='Preview', padx=10, pady=6)
         preview_box.grid(row=0, column=2, rowspan=3, sticky='nsew', padx=(5, 10), pady=(8, 6))
-        self.preview = Canvas(preview_box, width=150, height=170, highlightthickness=0)
+        self.preview_size = look.pixels(self, 150)
+        self.preview = Canvas(preview_box, width=self.preview_size, height=self.preview_size + look.pixels(self, 20),
+                              highlightthickness=0)
         self.preview.pack(expand=True)
 
         buttons = Frame(self)
@@ -1032,8 +1080,9 @@ class PageSetupWindow(Dialog):
         if setup is None:
             return
         width, height = setup.page_size()
-        scale = 150 / max(width, height, 11 * printing.INCH)
-        x, y = (150 - width * scale) / 2, (166 - height * scale) / 2
+        size, step = self.preview_size, look.pixels(self, 5)
+        scale = size / max(width, height, 11 * printing.INCH)
+        x, y = (size - width * scale) / 2, (size + 3 * step - height * scale) / 2
 
         self.preview.delete('all')
         self.preview.create_rectangle(x + 4, y + 4, x + 4 + width * scale, y + 4 + height * scale, fill='gray50',
@@ -1044,10 +1093,10 @@ class PageSetupWindow(Dialog):
         self.preview.create_rectangle(left, row, right, bottom, outline='gray70', dash=(1, 1))
         lengths = (0.95, 0.8, 0.9, 0.6)
         i = 0
-        row += 4
+        row += step - 1
         while row < bottom - 2:
             self.preview.create_line(left + 2, row, left + 2 + (right - left - 4) * lengths[i % 4], row, fill='gray40')
-            row += 5
+            row += step
             i += 1
 
     def ok(self):
@@ -1149,7 +1198,8 @@ class PrintWindow(Dialog):
         if self.to_file.get():
             path = asksaveasfilename(parent=self, title='Print to File', defaultextension='.pdf',
                                      initialfile=os.path.splitext(name)[0] + '.pdf',
-                                     filetypes=[('PDF Files', '*.pdf'), ('All Files', '*')])
+                                     filetypes=[('PDF Files', '*.pdf'), ('All Files', '*')],
+                                     initialdir=os.path.dirname(FILE) or self.master.last_folder)
             if not path:
                 return
         elif not selection:
@@ -1196,15 +1246,18 @@ def open_file(*_):
     if not confirm_close():
         return
 
-    path = askopenfilename(defaultextension='.txt',
-                           initialdir='.',
-                           filetypes=[('All Files', '*'),
-                                      ('Text Documents', '*.txt'),
-                                      ('Log Files', '*.log')])
-    if not path:
-        return
-
-    open_path(path)
+    if look.is_x11(notepad):
+        choice = StringVar(notepad)  # stays empty unless the user chooses an encoding
+        path = askopenfilename(parent=notepad.master, defaultextension='.txt', initialdir=notepad.last_folder,
+                               filetypes=[('Text Documents', '*.txt'), ('All Files', '*')],
+                               encodingvariable=choice)
+        encoding = choice.get()
+    else:
+        path = askopenfilename(defaultextension='.txt', initialdir='.',
+                               filetypes=[('All Files', '*'), ('Text Documents', '*.txt'), ('Log Files', '*.log')])
+        encoding = None
+    if path:
+        open_path(path, encoding)
 
 
 def open_documents(*paths):
@@ -1213,20 +1266,33 @@ def open_documents(*paths):
         open_path(paths[0])
 
 
-def open_path(path):
+def open_path(path, encoding=None):
     """Open a file in place of the current document. Return whether that worked."""
-    global FILE, LINE_ENDING, ENCODING
+    global FILE, LINE_ENDING, MIXED_LINES, ZERO_SIGN, ENCODING, ON_DISK
 
     # Read everything before touching the current document, so a failure leaves it as it was
-    contents = read_file(path)
+    contents = read_file(path, encoding)
     if contents is None:
         return False
-    text, encoding = contents
+    file_text, encoding, data = contents
+    try:
+        text, zero_sign = textfile.hide_zeros(file_text)
+    except UnicodeError as error:
+        messagebox.showerror('Notepad', 'Unable to open this file:\n' + path + '\n\n' + str(error))
+        return False
 
     FILE = path
+    notepad.remember_folder(path)
     ENCODING = encoding
+    ZERO_SIGN = zero_sign
+    MIXED_LINES = textfile.mixed_lines(text)
+    ON_DISK = get_digest(data)
     text, LINE_ENDING = textfile.split_line_ending(text)
     notepad.load_text(text)
+    if notepad.get_text() != text:  # not known to happen, but saving would then damage the file
+        new_file()
+        messagebox.showerror('Notepad', 'This file cannot be shown exactly, so it was not opened:\n' + path)
+        return False
     notepad.set_title(os.path.basename(FILE))
     log.info(FILE + " opened")
 
@@ -1236,12 +1302,13 @@ def open_path(path):
     return True
 
 
-def read_file(path):
-    """Return the text and encoding of a file, or None after telling the user what is wrong."""
+def read_file(path, encoding=None):
+    """Return the text, encoding and bytes of a file, or None after telling the user what is wrong."""
     try:
         log.info("attempting to open file " + path)
         with open(path, 'rb') as f:
-            return textfile.decode(f.read())
+            data = f.read()
+        return textfile.decode(data, encoding) + (data,)
     except (OSError, UnicodeError) as error:
         log.error('unable to open %s: %s', path, error)
         messagebox.showerror('Notepad', 'Unable to open this file:\n' + path + '\n\n' + str(error))
@@ -1306,7 +1373,7 @@ def open_from_command_line(words):
 
 
 def new_file(*_):
-    global FILE, LINE_ENDING, ENCODING
+    global FILE, LINE_ENDING, MIXED_LINES, ZERO_SIGN, ENCODING, ON_DISK
 
     if not confirm_close():
         return
@@ -1314,6 +1381,7 @@ def new_file(*_):
     notepad.set_title('Untitled')
     FILE = ''
     LINE_ENDING = os.linesep
+    MIXED_LINES = ZERO_SIGN = ON_DISK = None
     ENCODING = textfile.DEFAULT
     notepad.load_text('')
 
@@ -1328,6 +1396,7 @@ def save_file_as():
 
     FILE = path
     ENCODING = encoding
+    notepad.remember_folder(path)
     notepad.set_title(os.path.basename(FILE))
     return True
 
@@ -1337,13 +1406,11 @@ def ask_save_name():
     current = textfile.choice_for(ENCODING)
     options = dict(initialfile=os.path.basename(FILE) or 'Untitled.txt', defaultextension='.txt')
 
-    if notepad.tk.call('tk', 'windowingsystem') == 'x11':
+    if look.is_x11(notepad):
         choice = StringVar(notepad, current)
-        encoding_list = EncodingList(notepad, choice)
-        try:
-            path = asksaveasfilename(filetypes=[('All Files', '*'), ('Text Documents', '*.txt')], **options)
-        finally:
-            encoding_list.remove()
+        path = asksaveasfilename(parent=notepad.master, filetypes=[('Text Documents', '*.txt'), ('All Files', '*')],
+                                 initialdir=os.path.dirname(FILE) or notepad.last_folder,
+                                 encodingvariable=choice, **options)
         chosen = choice.get()
     else:
         # The window belongs to the system, where the list of file types is all there is to add to
@@ -1355,39 +1422,6 @@ def ask_save_name():
     return path, ENCODING if chosen == current else chosen
 
 
-class EncodingList:
-    """Adds a list of encodings to the Save As window on Linux, which Tk draws itself."""
-
-    ROWS = '.__tk_filedialog.contents.f2'  # where Tk keeps the file name and type
-
-    def __init__(self, master, variable):
-        self.master = master
-        self.variable = variable
-        self.widgets = []
-        self.timer = master.after(10, self.add)
-
-    def add(self):
-        call = self.master.tk.call
-        if not int(call('winfo', 'exists', self.ROWS)) or not int(call('winfo', 'ismapped', self.ROWS)):
-            self.timer = self.master.after(10, self.add)
-            return
-        self.timer = None
-        label, choices = self.ROWS + '.encoding_label', self.ROWS + '.encoding'
-        call('ttk::label', label, '-text', 'Encoding:', '-anchor', 'e')
-        call('ttk::combobox', choices, '-textvariable', str(self.variable), '-values', textfile.CHOICES,
-             '-state', 'readonly')
-        self.widgets = [label, choices]
-        call('grid', label, '-row', 3, '-column', 0, '-padx', 4, '-pady', 3, '-sticky', 'ew')
-        call('grid', choices, '-row', 3, '-column', 1, '-padx', 2, '-pady', 3, '-sticky', 'ew')
-
-    def remove(self):
-        # Tk uses the same window for Open, which must not have the list
-        if self.timer is not None:
-            self.master.after_cancel(self.timer)
-        for widget in self.widgets:
-            self.master.tk.call('destroy', widget)
-
-
 def save_file(*_):
     """Save to the current file, or ask for one. Return True only if the file was written."""
     if FILE:
@@ -1397,9 +1431,19 @@ def save_file(*_):
 
 def write_file(path, encoding):
     """Return whether the file was written."""
+    global LINE_ENDING, MIXED_LINES, ON_DISK
+
+    if not confirm_overwrite(path):
+        return False
     try:
-        # Convert everything first. Opening the file for writing empties it, so nothing may fail after that.
-        text = notepad.get_text().replace('\n', LINE_ENDING)
+        text = notepad.get_text()
+        text = MIXED_LINES.restore(text) if MIXED_LINES else text.replace('\n', LINE_ENDING)
+        mixed_lines, line_ending = None, LINE_ENDING
+        if MIXED_LINES:
+            # it can have only one kind left, and not the one it had most
+            mixed_lines, line_ending = textfile.mixed_lines(text), textfile.split_line_ending(text)[1]
+        if ZERO_SIGN:
+            text = text.replace(ZERO_SIGN, '\0')
         try:
             data = textfile.encode(text, encoding)
         except UnicodeEncodeError:
@@ -1409,15 +1453,36 @@ def write_file(path, encoding):
                                           % (path, encoding), icon='warning'):
                 return False
             data = textfile.encode(text, encoding, 'replace')
-        with open(path, 'wb') as f:
-            f.write(data)
+        safefile.write(path, data, os.path.dirname(settings.PATH))
     except (OSError, UnicodeError) as error:
         log.error('unable to save %s: %s', path, error)
-        messagebox.showerror('Notepad', 'Unable to save this file:\n' + path + '\n\n' + str(error))
+        reason = str(error)
+        if isinstance(error, PermissionError):
+            reason = ('You do not have permission to change it.\n\nYour text is still here. '
+                      'To keep it, use Save As with another name.')
+        messagebox.showerror('Notepad', 'Unable to save this file:\n' + path + '\n\n' + reason)
         return False
 
+    MIXED_LINES, LINE_ENDING = mixed_lines, line_ending
+    ON_DISK = get_digest(data)
     notepad.mark_saved()
+    notepad.refresh()
     return True
+
+
+def confirm_overwrite(path):
+    """Ask before undoing what another program did to the file since it was opened. Return whether to go on."""
+    if path != FILE or ON_DISK is None:
+        return True
+    try:
+        with open(path, 'rb') as f:
+            unchanged = get_digest(f.read()) == ON_DISK
+    except OSError:
+        return True  # it is gone, or saving will say what is wrong
+    return unchanged or messagebox.askokcancel(
+        'Notepad', '%s\n\nAnother program has changed this file since you opened it. If you go on, those changes are '
+                   'lost.\n\nTo keep both, click Cancel, then use Save As with another name.' % path,
+        icon='warning', default='cancel')
 
 
 def repair_name(path):
@@ -1464,6 +1529,10 @@ def show_about():
     messagebox.showinfo('Notepad', 'Microsoft Windows\n(c) 1983 Microsoft Corporation')
 
 
+def get_digest(data):
+    return hashlib.sha256(data).digest()
+
+
 def get_signature(contents):
     m = hashlib.md5()
     m.update(contents.encode('utf-8'))
@@ -1473,6 +1542,9 @@ def get_signature(contents):
 # global vars
 FILE = ''  # path to current file
 LINE_ENDING = os.linesep  # line ending of the current file, kept when saving
+MIXED_LINES = None  # a textfile.MixedLines if the current file has several kinds
+ZERO_SIGN = None  # what is shown for zero bytes, if the current file has any
+ON_DISK = None  # digest of the current file as it was read or written
 ENCODING = textfile.DEFAULT  # one of textfile.CODECS, kept when saving
 notepad = None  # the running Interface, set by main()
 
@@ -1481,7 +1553,8 @@ def main():
     global notepad
     log.basicConfig(level=log.INFO)
     window = Tk(className='Notepad')  # the name that a Linux desktop knows the program by
-    window.geometry("800x600")
+    look.follow_desktop_scale(window)  # before anything measures the screen
+    window.geometry('%dx%d' % (look.pixels(window, 800), look.pixels(window, 600)))
     words = sys.argv[1:]
     if len(words) > 1 and words[0].lower() == '/p':
         window.withdraw()

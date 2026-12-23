@@ -84,7 +84,7 @@ class SearchTest(EditorTest):
         return dialog
 
     def click(self, label):
-        for button in app.notepad.dialog.button_frame.winfo_children():
+        for button in app.notepad.dialog.buttons:
             if button.cget('text') == label:
                 button.invoke()
                 self.window.update()
@@ -158,9 +158,9 @@ class SearchTest(EditorTest):
 
     def test_nothing_to_search_for(self):
         dialog = self.dialog('<Control-f>')
-        self.assertEqual(dialog.main_button.cget('state'), 'disabled')
+        self.assertEqual(str(dialog.main_button.cget('state')), 'disabled')
         dialog.entry_find.insert(0, 'x')
-        self.assertEqual(dialog.main_button.cget('state'), 'normal')
+        self.assertEqual(str(dialog.main_button.cget('state')), 'normal')
 
     def test_typing_in_the_search_box_keeps_the_match_selected(self):
         self.write('cat')

@@ -54,7 +54,7 @@ class FontChooser(tkfontchooser.FontChooser):
         for i in range(len(self.fonts)):
             self.fonts[i] = self.fonts[i].replace(' ', '\\ ')
         max_length = int(2.5 * max([len(font) for font in self.fonts])) // 3 - 2
-        self.sizes = ['%i' % i for i in (list(range(6, 17)) + list(range(18, 32, 2)) + list(range(36, 48, 4)))]
+        self.sizes = ['%i' % i for i in (8, 9, 10, 11, 12, 14, 16, 18, 20, 22, 24, 26, 28, 36, 48, 72)]
         # --- font default
         font_dict['weight'] = font_dict.get('weight', 'normal')
         font_dict['slant'] = font_dict.get('slant', 'roman')
@@ -81,29 +81,30 @@ class FontChooser(tkfontchooser.FontChooser):
                                 validatecommand=(self._validate_size, '%d', '%P', '%V'))
 
         self.var_format = StringVar(self)
-        self.entry_format = Entry(self, textvariable=self.var_format, state='readonly')
+        # Not read-only, because Windows would make it gray. Instead, it refuses every change.
+        self.entry_format = Entry(self, textvariable=self.var_format, validate='key',
+                                  validatecommand=(self.register(lambda: False),))
 
         self.list_family = Listbox(self, selectmode='browse',
                                    listvariable=self.font_family,
                                    highlightthickness=0,
                                    exportselection=False,
                                    width=max_length,
-                                   height=6)
+                                   height=7)
         self.list_size = Listbox(self, selectmode='browse',
                                  listvariable=self.font_size,
                                  highlightthickness=0,
                                  exportselection=False,
                                  width=6,
-                                 height=6)
+                                 height=7)
         self.list_format = Listbox(self, selectmode='browse',
                                    listvariable=self.format_type,
                                    highlightthickness=0,
                                    exportselection=False,
-                                   width=12,
-                                   height=6)
+                                   width=16,
+                                   height=7)
         self.scroll_family = look.scroll_bar(self, orient='vertical', command=self.list_family.yview)
         self.scroll_size = look.scroll_bar(self, orient='vertical', command=self.list_size.yview)
-        self.scroll_format = look.scroll_bar(self, orient='vertical', command=self.list_format.yview)
         self.family_label = Label(self, text='Font:')
         self.style_label = Label(self, text='Font style:')
         self.size_label = Label(self, text='Size:')
@@ -124,7 +125,6 @@ class FontChooser(tkfontchooser.FontChooser):
         # --- widget configuration
         self.list_family.configure(yscrollcommand=self.scroll_family.set)
         self.list_size.configure(yscrollcommand=self.scroll_size.set)
-        self.list_format.configure(yscrollcommand=self.scroll_format.set)
 
         self.entry_family.insert(0, font_dict['family'])
         self.entry_family.selection_clear()
@@ -159,34 +159,38 @@ class FontChooser(tkfontchooser.FontChooser):
 
         # font style/format location config
         self.style_label.grid(row=0, column=2, sticky='nsew', pady=(10, 1), padx=(15, 1))
-        self.entry_format.grid(row=1, column=2, sticky='nsew', pady=(1, 1), padx=(15, 0), columnspan=2)
+        self.entry_format.grid(row=1, column=2, sticky='nsew', pady=(1, 1), padx=(15, 0))
         self.list_format.grid(row=2, column=2, sticky='nsew', pady=(1, 10), padx=(15, 0))
-        self.scroll_format.grid(row=2, column=3, sticky='ns', pady=(1, 10))
 
         # font size location config
-        self.size_label.grid(row=0, column=4, sticky='nsew', pady=(10, 1), padx=(15, 1))
-        self.entry_size.grid(row=1, column=4, sticky='nsew', pady=(1, 1), padx=(15, 10), columnspan=2)
-        self.list_size.grid(row=2, column=4, sticky='nsew', pady=(1, 10), padx=(15, 0))
-        self.scroll_size.grid(row=2, column=5, sticky='nsew', pady=(1, 10), padx=(0, 10))
+        self.size_label.grid(row=0, column=3, sticky='nsew', pady=(10, 1), padx=(15, 1))
+        self.entry_size.grid(row=1, column=3, sticky='nsew', pady=(1, 1), padx=(15, 0), columnspan=2)
+        self.list_size.grid(row=2, column=3, sticky='nsew', pady=(1, 10), padx=(15, 0))
+        self.scroll_size.grid(row=2, column=4, sticky='nsew', pady=(1, 10))
 
         # font preview location config
-        self.preview_window.grid(row=4, column=2, columnspan=4, sticky='nsew', rowspan=2, padx=15, pady=(0, 10),
-                                 ipadx=10, ipady=10)
-        self.preview_window.config(height=75)
-        preview = Label(self.preview_window, text=text, font=self.preview_font, anchor='center')
+        self.preview_window.grid(row=3, column=2, columnspan=3, sticky='nsew', padx=(15, 0), pady=(4, 10))
+        preview_box = Frame(self.preview_window, relief='sunken', borderwidth=2, height=look.pixels(self, 50))
+        preview_box.pack(fill='both', expand=True, padx=10, pady=(4, 10))
+        inside = Frame(preview_box)  # keeps large letters off the border
+        inside.pack(fill='both', expand=True)
+        preview_box.pack_propagate(False)
+        preview = Label(inside, text=text, font=self.preview_font, anchor='center')
         preview.place(relx=0.5, rely=0.5, anchor='center')
 
-        self.script_label.grid(row=6, column=2, sticky='nsw', padx=(15, 0))
-        self.script_box.grid(row=7, column=2, sticky='nsw', pady=(1, 30), padx=(15, 0))
+        self.script_label.grid(row=4, column=2, sticky='nsw', padx=(15, 0))
+        self.script_box.grid(row=5, column=2, columnspan=3, sticky='ew', pady=(1, 15), padx=(15, 0))
         self.script_box.current(0)
 
-        self.more_fonts_label.grid(row=8, column=0, pady=(35, 20), padx=(15, 0), sticky='nsw')
+        self.more_fonts_label.grid(row=5, column=0, pady=(1, 15), padx=(10, 0), sticky='nsw')
 
+        # at the top right, as in Windows XP
         button_frame = Frame(self)
-        button_frame.grid(row=9, column=2, columnspan=4, pady=(0, 10), padx=(10, 0))
+        button_frame.grid(row=1, column=5, rowspan=2, sticky='n', padx=(15, 10))
 
-        Button(button_frame, text='Ok', command=self.ok).grid(row=0, column=0, padx=4, sticky='ew')
-        Button(button_frame, text='Cancel', command=self.quit).grid(row=0, column=1, padx=4, sticky='ew')
+        Button(button_frame, text='OK', width=10, default='active', command=self.ok).grid(row=0, column=0)
+        Button(button_frame, text='Cancel', width=10, default='normal', command=self.quit).grid(row=1, column=0,
+                                                                                              pady=(6, 0))
 
         for label, position, box in ((self.family_label, 0, self.entry_family), (self.style_label, 7, self.list_format),
                                      (self.size_label, 0, self.entry_size), (self.script_label, 2, self.script_box)):
@@ -204,6 +208,8 @@ class FontChooser(tkfontchooser.FontChooser):
         self.entry_size.bind('<Down>', self.down_size)
         self.entry_family.bind('<Up>', self.up_family)
         self.entry_size.bind('<Up>', self.up_size)
+        self.entry_format.bind('<Down>', lambda _: self.move(self.list_format, 1))
+        self.entry_format.bind('<Up>', lambda _: self.move(self.list_format, -1))
         self.bind_class('TEntry', '<Control-a>', self.select_all)
         self.bind('<Return>', self.on_enter)
         self.bind('<KP_Enter>', self.on_enter)
