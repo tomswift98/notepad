@@ -680,14 +680,15 @@ class Interface(Frame):
         self.text_area.insert(start_index, text)
 
     def load_text(self, text):
-        """Replace the whole document, so that undo cannot go back past this point."""
+        """Replace the whole document, so that undo cannot go back past this point. Return what is there now."""
         self.clear_text()
         self.write_text(text)
         self.text_area.edit_reset()
         self.text_area.mark_set(INSERT, '1.0')
         self.text_area.see(INSERT)
-        self.mark_saved()
+        shown = self.mark_saved()
         self.refresh()
+        return shown
 
     def add_log_entry(self):
         """Start a new entry at the end of a .LOG file."""
@@ -698,8 +699,11 @@ class Interface(Frame):
         self.insert_text('\n')
 
     def mark_saved(self):
-        self.last_hash = get_signature(self.get_text())
+        """Remember the text as it is now, and return it."""
+        text = self.get_text()
+        self.last_hash = get_signature(text)
         self.zero_sign_added = False
+        return text
 
     def find_next(self, *_):
         """Repeat the last search, or ask for one."""
@@ -1329,8 +1333,7 @@ def open_path(path, encoding=None):
     MIXED_LINES = textfile.mixed_lines(text)
     ON_DISK = get_digest(data)
     text, LINE_ENDING = textfile.split_line_ending(text)
-    notepad.load_text(text)
-    if notepad.get_text() != text:  # not known to happen, but saving would then damage the file
+    if notepad.load_text(text) != text:  # not known to happen, but saving would then damage the file
         new_file()
         messagebox.showerror('Notepad', 'This file cannot be shown exactly, so it was not opened:\n' + path)
         return False

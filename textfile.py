@@ -106,9 +106,15 @@ LINE_ENDINGS = re.compile('\r\n|\r|\n')
 
 def split_line_ending(text):
     """Return the text with plain \\n line endings, and the line ending it had most."""
-    found = Counter(LINE_ENDINGS.findall(text))
-    line_ending = max(('\r\n', '\n', '\r'), key=lambda ending: found[ending]) if found else os.linesep
-    return LINE_ENDINGS.sub('\n', text), line_ending
+    found = count_line_endings(text)
+    line_ending = max(found, key=found.get) if any(found.values()) else os.linesep
+    return text.replace('\r\n', '\n').replace('\r', '\n'), line_ending
+
+
+def count_line_endings(text):
+    """Return how many there are of each kind. Much faster than LINE_ENDINGS for a large file."""
+    pairs = text.count('\r\n')
+    return {'\r\n': pairs, '\n': text.count('\n') - pairs, '\r': text.count('\r') - pairs}
 
 
 def describe_line_ending(line_ending, mixed_lines=None):
@@ -140,7 +146,8 @@ class MixedLines:
 
 def mixed_lines(text):
     """Return a MixedLines, or None if all line endings are the same."""
-    return MixedLines(text) if len(set(LINE_ENDINGS.findall(text))) > 1 else None
+    kinds = sum(count > 0 for count in count_line_endings(text).values())
+    return MixedLines(text) if kinds > 1 else None
 
 
 def matching_lines(old, new):

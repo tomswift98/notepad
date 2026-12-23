@@ -20,8 +20,12 @@ install -Dm644 images/notepad-icon-48.png "$build/usr/share/icons/hicolor/48x48/
 install -Dm644 packaging/$name.desktop "$build/usr/share/applications/$name.desktop"
 
 cat > "$build/usr/bin/$name" <<END
-#!/bin/sh
-exec /usr/bin/python3 /usr/share/$name/notepad.py "\$@"
+#!/usr/bin/python3
+# Import the program instead of running its file, because Python only keeps the compiled form of what it imports
+import sys
+sys.path[0] = '/usr/share/$name'
+import notepad
+notepad.main()
 END
 chmod 755 "$build/usr/bin/$name"
 
@@ -61,7 +65,7 @@ END
 cat > "$build/DEBIAN/postinst" <<END
 #!/bin/sh
 set -e
-if [ "\$1" = configure ]; then py3compile -p $name || true; fi
+if [ "\$1" = configure ]; then py3compile -p $name /usr/share/$name || true; fi
 END
 cat > "$build/DEBIAN/prerm" <<END
 #!/bin/sh
