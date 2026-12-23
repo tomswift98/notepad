@@ -1,7 +1,7 @@
 # notepad
 Python clone of Microsoft's classic text editor.
 
-![image](notepad.png)
+![image](images/screenshot.png)
 
 This project aims to replicate the basic text editor that has shipped with the Microsoft Windows operating system since 1985. No specific version of the program is being targeted. The goal is to include the "greatest hits" of Notepad's features, and provide a versatile cross-platform editor with a familiar user interface.    
 
@@ -10,12 +10,23 @@ Get the latest version from the [Releases page](https://github.com/tomswift98/no
 
 | System | File | Install |
 | --- | --- | --- |
-| Debian, Ubuntu, Mint, MX Linux | `python-notepad_*_all.deb` | `sudo apt install ./python-notepad_*_all.deb` |
+| Debian, Ubuntu, Mint, MX Linux | `python-notepad_*_all.deb` | See below, or `sudo apt install ./python-notepad_*_all.deb` |
 | Other Linux | `Notepad-*-linux-x86_64.tar.gz` | Extract and run `notepad` |
 | Windows | `Notepad-*-windows.zip` | Extract and run `notepad.exe` |
 | Mac | `Notepad-*-mac.zip` | Extract and move `Notepad` to Applications |
 
 The programs are not signed. Windows may ask for confirmation: choose More info, then Run anyway. A Mac blocks it the first time: open System Settings, Privacy & Security, then choose Open Anyway.
+
+### Install and update with apt
+On Debian 12, Ubuntu 22.04, Mint 21, MX Linux 23, or anything newer:
+```bash
+sudo curl -fLo /etc/apt/sources.list.d/python-notepad.sources https://github.com/tomswift98/notepad/releases/latest/download/python-notepad.sources
+sudo apt update
+sudo apt install python-notepad
+```
+New versions then arrive with the other updates of the system. To stop that, delete `/etc/apt/sources.list.d/python-notepad.sources`.
+
+`Packages`, `InRelease` and `python-notepad.sources` on the Releases page are for apt. There is no need to download them by hand.
 
 ## Running from source
 Requires Python 3 and Tkinter.
@@ -41,6 +52,15 @@ Push a tag, and GitHub builds the programs and publishes them if the tests pass.
 git tag v1.0
 git push origin v1.0
 ```
+The release is also the source for apt, which has to be signed. The private key is in the secret `APT_SIGNING_KEY`, under Settings, Secrets and variables, Actions. Keep a copy of it somewhere safe: with a different key, everyone who installed Notepad with apt has to download `python-notepad.sources` again.
+
+To make a key:
+```bash
+export GNUPGHOME="$(mktemp -d)"
+gpg --batch --passphrase '' --quick-generate-key 'Notepad releases' ed25519 sign never
+(umask 077; gpg --armor --export-secret-keys > ~/notepad-signing-key.asc)
+```
+Paste everything in `notepad-signing-key.asc` into the secret.
 
 ## Line endings and system files
 Every file keeps its own line endings, encoding, permissions and links, also when it has a mix of line endings. Only what you edit changes. New files get the line endings of the system that Notepad runs on. The status bar shows which kind a file has. If saving fails, for example because the disk is full, the file stays what it was.
@@ -69,17 +89,11 @@ SUDO_EDITOR=python-notepad sudoedit /etc/hosts
 
 [fontpicker.py](fontpicker.py) - Modifications to [tkfontchooser](tkfontchooser.py) to make interface match Font dialog in Microsoft Notepad
 
-[notepad.ico](notepad.ico) - Primary icon file on Windows
-
-[notepad-icon.png](notepad-icon.png), [notepad-icon-48.png](notepad-icon-48.png) - Primary icon files on Linux and Mac
-
-[message-info.png](message-info.png), [message-warning.png](message-warning.png), [message-error.png](message-error.png) - Icons in message boxes on Linux
-
-[transparent.ico](transparent.ico) - Transparent icon file used for popups
+[images](images) - Icons for the program, its message boxes and the file window, and the screenshot above
 
 [packaging](packaging) - Builds the programs for each system
 
-[test.txt](test.txt) - Some text used to test file open/save/save as features
+[tests](tests) - The tests, and [test.txt](tests/test.txt), some text used to test file open/save/save as features
 
 ## Acknowledgement
 [Richard Brodie](https://en.wikipedia.org/wiki/Richard_Brodie_(programmer)) - Original Microsoft Notepad author

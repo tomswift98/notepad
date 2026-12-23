@@ -12,6 +12,7 @@ if getattr(sys, 'frozen', False) and sys.platform.startswith('linux'):
         os.environ['LD_LIBRARY_PATH'] = original
 
 import filewindow  # noqa: E402
+import look  # noqa: E402
 import notepad  # noqa: E402
 import printing  # noqa: E402
 import settings  # noqa: E402
@@ -26,7 +27,7 @@ def self_test():
         if not editor.can_drop:
             raise RuntimeError('drag and drop is missing')
         if os.name == 'nt':
-            window.wm_iconbitmap(os.path.join(notepad.FOLDER, 'notepad.ico'))
+            window.wm_iconbitmap(os.path.join(look.IMAGES, 'notepad.ico'))
         elif len(editor.icons) != 2:
             raise RuntimeError('the icons are missing')
 
@@ -41,6 +42,10 @@ def self_test():
             window.update()
         if sys.platform.startswith('linux'):
             filewindow.FileWindow(window, save=False).destroy()
+            # the icons of Tk have data, and ours take their place without it
+            for name in ('information', 'warning', 'error'):
+                if window.tk.call('::tk::icons::' + name, 'cget', '-data'):
+                    raise RuntimeError('the icons for message boxes are missing')
         if sys.platform == 'darwin' and printing.pdf_class() is not printing.CoreTextPdf:
             raise RuntimeError('unable to print in the chosen font')
         pdf = os.path.join(folder, 'test.pdf')

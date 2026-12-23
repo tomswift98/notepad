@@ -26,8 +26,6 @@ import safefile
 import settings
 import textfile
 
-FOLDER = os.path.dirname(os.path.abspath(__file__))
-
 
 class Interface(Frame):
     def __init__(self, master=None, *_):
@@ -79,10 +77,10 @@ class Interface(Frame):
 
         try:
             if os.name == 'nt':
-                self.master.wm_iconbitmap(os.path.join(FOLDER, 'notepad.ico'))
+                self.master.wm_iconbitmap(os.path.join(look.IMAGES, 'notepad.ico'))
             else:
                 # .ico files only work on Windows
-                self.icons = [PhotoImage(master=self.master, file=os.path.join(FOLDER, name))
+                self.icons = [PhotoImage(master=self.master, file=os.path.join(look.IMAGES, name))
                               for name in ('notepad-icon.png', 'notepad-icon-48.png')]
                 self.master.wm_iconphoto(True, *self.icons)
         except TclError as error:
@@ -795,7 +793,7 @@ class Dialog(Toplevel):
         self.protocol('WM_DELETE_WINDOW', self.quit)
 
         if os.name == 'nt':
-            self.wm_iconbitmap(os.path.join(FOLDER, 'transparent.ico'))
+            self.wm_iconbitmap(os.path.join(look.IMAGES, 'transparent.ico'))
 
         self.bind('<Return>', self.on_enter)
         self.bind('<KP_Enter>', self.on_enter)

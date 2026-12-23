@@ -485,7 +485,7 @@ class FileWindow(Toplevel):
         return self.result
 
     def cut_icons(self):
-        sheet = PhotoImage(master=self, file=os.path.join(look.FOLDER, 'file-icons.png'))
+        sheet = PhotoImage(master=self, file=os.path.join(look.IMAGES, 'file-icons.png'))
         self.scale = times = look.icon_scale(self)
         images = {}
         for names, size, top in ((LARGE_ICONS, 32, 0), (SMALL_ICONS, 16, 32)):

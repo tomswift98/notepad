@@ -483,6 +483,14 @@ class StartTest(EditorTest):
         if os.name != 'nt':
             self.assertEqual([icon.width() for icon in app.notepad.icons], [256, 48])
 
+    def test_every_image_is_there(self):
+        # a missing one is not an error, because Notepad then uses the icons of Tk
+        if self.window.tk.call('tk', 'windowingsystem') == 'x11':
+            for name in ('information', 'warning', 'error'):
+                self.assertEqual(self.window.tk.call('::tk::icons::' + name, 'cget', '-data'), '', name)
+        for name in ('notepad.ico', 'transparent.ico', 'file-icons.png'):
+            self.assertTrue(os.path.isfile(os.path.join(app.look.IMAGES, name)), name)
+
     def test_menu_letters(self):
         menu = app.notepad.menu_bar
         letters = {}
