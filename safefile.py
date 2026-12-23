@@ -5,11 +5,21 @@
 # version 3 or any later version (see LICENSE-GPL-3.0).
 
 import errno
+import glob
+import hashlib
 import logging as log
 import os
 import stat
+import struct
 import sys
 import tempfile
+
+try:
+    import fcntl
+except ImportError:
+    fcntl = None  # Windows
+
+COPY = '.old.tmp'  # how the name of a safety copy ends
 
 
 class DamagedError(OSError):
@@ -26,13 +36,23 @@ def write(path, data, spare_folder):
     if not os.path.exists(path):
         create(path, data)
         return
+    check_kind(path)
     with open(path, 'r+b'):
         pass  # only checks that writing is allowed. Replacing a file does not need its permission.
     if path.startswith(('/proc/', '/sys/')) and sys.platform.startswith('linux'):
         with open(path, 'wb', buffering=0) as f:
-            f.write(data)  # these are settings of the system rather than files, and take a value in one go
+            # These are settings of the system rather than files, and take a value in one go
+            if f.write(data) != len(data):
+                raise OSError(errno.EIO, 'The system took only the first part of it')
     elif not (may_be_replaced(path) and replace(path, data)):
         overwrite(path, data, spare_folder)
+
+
+def check_kind(path):
+    """Raise OSError for a pipe or a device. Reading one can wait forever, and writing to one can do anything."""
+    kind = os.stat(path).st_mode
+    if not stat.S_ISREG(kind) and not stat.S_ISDIR(kind):  # the system has its own words for a folder
+        raise OSError('This is not a file that can be opened or saved.')
 
 
 def create(path, data):
@@ -41,8 +61,16 @@ def create(path, data):
         with f:
             write_all(f, data)
     except OSError:
-        os.unlink(path)
+        remove(path)
         raise
+
+
+def remove(path):
+    """Delete a file that is not needed any more. If that fails, what was done before still counts."""
+    try:
+        os.unlink(path)
+    except OSError as error:
+        log.error('unable to delete %s: %s', path, error)
 
 
 def write_all(f, data):
@@ -62,12 +90,19 @@ def may_be_replaced(path):
             and not path.startswith(tuple(temporary)))
 
 
+def hidden_name(name):
+    """Return how the name of a temporary file starts. No more than 255 bytes fit in a whole name."""
+    while len(os.fsencode(name)) > 200:
+        name = name[:-1]
+    return '.%s.' % name
+
+
 def replace(path, data):
     """Write a new file and give it the name of the old one. Return False if it could not be made the same."""
     folder, name = os.path.split(path)
     try:
         # Programs that read a whole folder of settings, such as cron and sudo, skip names with these dots
-        handle, new_path = tempfile.mkstemp(prefix='.%s.' % name[:100], suffix='.tmp', dir=folder)
+        handle, new_path = tempfile.mkstemp(prefix=hidden_name(name), suffix='.tmp', dir=folder)
     except OSError as error:
         log.info('unable to write beside %s: %s', path, error)
         return False
@@ -78,7 +113,7 @@ def replace(path, data):
             os.fsync(f.fileno())
         os.replace(new_path, path)
     except OSError as error:
-        os.unlink(new_path)
+        remove(new_path)
         if error.errno in (errno.ENOSPC, errno.EDQUOT, errno.EFBIG, errno.EIO):
             raise  # it would not fit the other way either
         log.info('unable to replace %s: %s', path, error)
@@ -94,12 +129,27 @@ def copy_properties(path, new):
     if (created.st_uid, created.st_gid) != (info.st_uid, info.st_gid):
         os.fchown(new, info.st_uid, info.st_gid)
     os.fchmod(new, stat.S_IMODE(info.st_mode))
+    with open(path, 'rb') as f:
+        if file_flags(f.fileno()) != file_flags(new):
+            raise OSError(errno.EPERM, 'the file has attributes of its own')
     attributes = {name: os.getxattr(path, name) for name in list_attributes(path)}
     for name, value in attributes.items():
         if name not in list_attributes(new) or os.getxattr(new, name) != value:
             os.setxattr(new, name, value)
     if set(list_attributes(new)) != set(attributes) or os.fstat(new).st_mode != info.st_mode:
         raise OSError(errno.EPERM, 'the properties of the file cannot be copied')
+
+
+# What chattr can set on a file, from linux/fs.h: the letters acdijstuxACDST. The other flags are up to the disk.
+CHOSEN_FLAGS = 0x0282c0ff
+GET_FLAGS = 0x80006601 | struct.calcsize('l') << 16
+
+
+def file_flags(handle):
+    try:
+        return struct.unpack('i', fcntl.ioctl(handle, GET_FLAGS, bytes(8))[:4])[0] & CHOSEN_FLAGS
+    except OSError:
+        return 0  # this kind of disk has none
 
 
 def list_attributes(file):
@@ -136,25 +186,62 @@ def overwrite(path, data, spare_folder):
             write_into(path, old)
         except OSError:
             raise DamagedError('%s\n\nThe file is damaged. What was in it before is in:\n%s' % (problem, copy))
-        os.unlink(copy)
+        remove(copy)
         raise
-    os.unlink(copy)
+    remove(copy)
+
+
+def copy_places(path, spare_folder):
+    """Return the folders where a safety copy can be, and how its name starts there."""
+    folder, name = os.path.split(path)
+    # the spare folder is for files from everywhere, which can have the same name
+    place = hashlib.sha256(os.fsencode(folder)).hexdigest()[:8]
+    return (folder, hidden_name(name)), (spare_folder, hidden_name(name) + place + '.')
+
+
+def interrupted_save(path, data, spare_folder):
+    """Return the newest safety copy that is left of a file with this data, or None. There only is one if Notepad
+    ended while it was saving. A copy of the same data is not needed, so it is deleted."""
+    if os.name != 'nt':
+        path = os.path.realpath(path)
+    found = []
+    try:
+        for place, prefix in copy_places(path, spare_folder):
+            # the random part of the name has no dots, so a longer name that starts the same does not count
+            for copy in glob.glob(os.path.join(glob.escape(place), glob.escape(prefix) + '*' + COPY)):
+                random_part = os.path.basename(copy)[len(prefix):-len(COPY)]
+                if '.' in random_part or os.path.islink(copy) or not os.path.isfile(copy):
+                    continue
+                if same_contents(copy, data):
+                    remove(copy)
+                else:
+                    found.append((os.path.getmtime(copy), copy))
+    except OSError as error:
+        log.info('unable to look for copies of %s: %s', path, error)
+    return max(found)[1] if found else None
+
+
+def same_contents(path, data):
+    try:
+        with open(path, 'rb') as f:
+            return f.read() == data
+    except OSError:
+        return False  # it belongs to another user
 
 
 def safety_copy(path, data, spare_folder):
     """Return the path of a copy that only this user can read. Raise OSError if there is no room for one."""
-    folder, name = os.path.split(path)
-    for place in (folder, spare_folder):
+    for place, prefix in copy_places(path, spare_folder):
         copy = None
         try:
             os.makedirs(place, exist_ok=True)
-            handle, copy = tempfile.mkstemp(prefix='.%s.' % name[:100], suffix='.tmp', dir=place)
+            handle, copy = tempfile.mkstemp(prefix=prefix, suffix=COPY, dir=place)
             with open(handle, 'wb') as f:
                 write_all(f, data)
             return copy
         except OSError as error:
             if copy:
-                os.unlink(copy)
+                remove(copy)
             problem = error
     raise problem
 

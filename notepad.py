@@ -1266,7 +1266,7 @@ def open_documents(*paths):
 
 def open_path(path, encoding=None):
     """Open a file in place of the current document. Return whether that worked."""
-    global FILE, LINE_ENDING, MIXED_LINES, ZERO_SIGN, ENCODING, ON_DISK
+    global FILE, LINE_ENDING, MIXED_LINES, ZERO_SIGN, ZERO_COUNT, ENCODING, ON_DISK
 
     # Read everything before touching the current document, so a failure leaves it as it was
     contents = read_file(path, encoding)
@@ -1283,6 +1283,7 @@ def open_path(path, encoding=None):
     notepad.remember_folder(path)
     ENCODING = encoding
     ZERO_SIGN = zero_sign
+    ZERO_COUNT = file_text.count('\0')
     MIXED_LINES = textfile.mixed_lines(text)
     ON_DISK = get_digest(data)
     text, LINE_ENDING = textfile.split_line_ending(text)
@@ -1294,6 +1295,12 @@ def open_path(path, encoding=None):
     notepad.set_title(os.path.basename(FILE))
     log.info(FILE + " opened")
 
+    copy = safefile.interrupted_save(path, data, os.path.dirname(settings.PATH))
+    if copy:
+        messagebox.showwarning('Notepad', '%s\n\nNotepad stopped while it was saving this file, so part of it may be '
+                               'missing. What was in it before is in:\n%s\n\nIf the file is fine, delete that copy. '
+                               'Then this message goes away.' % (path, copy))
+
     if text.split('\n', 1)[0].strip().upper() == '.LOG':
         log.info(FILE + ' is a log, appending time stamp.')
         notepad.add_log_entry()
@@ -1304,6 +1311,7 @@ def read_file(path, encoding=None):
     """Return the text, encoding and bytes of a file, or None after telling the user what is wrong."""
     try:
         log.info("attempting to open file " + path)
+        safefile.check_kind(path)
         with open(path, 'rb') as f:
             data = f.read()
         return textfile.decode(data, encoding) + (data,)
@@ -1371,7 +1379,7 @@ def open_from_command_line(words):
 
 
 def new_file(*_):
-    global FILE, LINE_ENDING, MIXED_LINES, ZERO_SIGN, ENCODING, ON_DISK
+    global FILE, LINE_ENDING, MIXED_LINES, ZERO_SIGN, ZERO_COUNT, ENCODING, ON_DISK
 
     if not confirm_close():
         return
@@ -1380,6 +1388,7 @@ def new_file(*_):
     FILE = ''
     LINE_ENDING = os.linesep
     MIXED_LINES = ZERO_SIGN = ON_DISK = None
+    ZERO_COUNT = 0
     ENCODING = textfile.DEFAULT
     notepad.load_text('')
 
@@ -1429,7 +1438,7 @@ def save_file(*_):
 
 def write_file(path, encoding):
     """Return whether the file was written."""
-    global LINE_ENDING, MIXED_LINES, ON_DISK
+    global LINE_ENDING, MIXED_LINES, ZERO_COUNT, ON_DISK
 
     if not confirm_overwrite(path):
         return False
@@ -1440,6 +1449,12 @@ def write_file(path, encoding):
         if MIXED_LINES:
             # it can have only one kind left, and not the one it had most
             mixed_lines, line_ending = textfile.mixed_lines(text), textfile.split_line_ending(text)[1]
+        zero_count = text.count(ZERO_SIGN) if ZERO_SIGN else 0
+        if zero_count > ZERO_COUNT and not messagebox.askokcancel(
+                'Notepad', '%s\n\nThis file has zero bytes, which are shown as %s. There are now more of these signs '
+                'than before. If you go on, each of them is saved as a zero byte.' % (path, ZERO_SIGN),
+                icon='warning'):
+            return False
         if ZERO_SIGN:
             text = text.replace(ZERO_SIGN, '\0')
         try:
@@ -1462,6 +1477,7 @@ def write_file(path, encoding):
         return False
 
     MIXED_LINES, LINE_ENDING = mixed_lines, line_ending
+    ZERO_COUNT = zero_count
     ON_DISK = get_digest(data)
     notepad.mark_saved()
     notepad.refresh()
@@ -1470,13 +1486,13 @@ def write_file(path, encoding):
 
 def confirm_overwrite(path):
     """Ask before undoing what another program did to the file since it was opened. Return whether to go on."""
-    if path != FILE or ON_DISK is None:
-        return True
+    if path != FILE or ON_DISK is None or not os.path.isfile(path):
+        return True  # if it is gone, there is nothing to lose
     try:
         with open(path, 'rb') as f:
             unchanged = get_digest(f.read()) == ON_DISK
     except OSError:
-        return True  # it is gone, or saving will say what is wrong
+        return True  # saving will say what is wrong
     return unchanged or messagebox.askokcancel(
         'Notepad', '%s\n\nAnother program has changed this file since you opened it. If you go on, those changes are '
                    'lost.\n\nTo keep both, click Cancel, then use Save As with another name.' % path,
@@ -1542,6 +1558,7 @@ FILE = ''  # path to current file
 LINE_ENDING = os.linesep  # line ending of the current file, kept when saving
 MIXED_LINES = None  # a textfile.MixedLines if the current file has several kinds
 ZERO_SIGN = None  # what is shown for zero bytes, if the current file has any
+ZERO_COUNT = 0  # how many of them there were when it was read or written
 ON_DISK = None  # digest of the current file as it was read or written
 ENCODING = textfile.DEFAULT  # one of textfile.CODECS, kept when saving
 notepad = None  # the running Interface, set by main()

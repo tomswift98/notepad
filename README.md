@@ -63,7 +63,7 @@ gpg --batch --passphrase '' --quick-generate-key 'Notepad releases' ed25519 sign
 Paste everything in `notepad-signing-key.asc` into the secret.
 
 ## Line endings and system files
-Every file keeps its own line endings, encoding, permissions and links, also when it has a mix of line endings. Only what you edit changes. New files get the line endings of the system that Notepad runs on. The status bar shows which kind a file has. If saving fails, for example because the disk is full, the file stays what it was.
+Every file keeps its own line endings, encoding, permissions and links, also when it has a mix of line endings. Only what you edit changes. New files get the line endings of the system that Notepad runs on. The status bar shows which kind a file has. If saving fails, for example because the disk is full, the file stays what it was. If Notepad is stopped in the middle of a save, it tells you where the old text is when you open the file again.
 
 To edit a file that belongs to the system on Linux, let `sudoedit` start Notepad. Notepad then runs as you, and only the finished file is copied with extra rights:
 ```bash

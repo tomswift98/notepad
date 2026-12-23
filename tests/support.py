@@ -42,6 +42,7 @@ class EditorTest(unittest.TestCase):
         self.ask_ok = self.patch(app.messagebox, 'askokcancel')
         self.error = self.patch(app.messagebox, 'showerror')
         self.info = self.patch(app.messagebox, 'showinfo')
+        self.warning = self.patch(app.messagebox, 'showwarning')
         self.open_dialog = self.patch(app, 'askopenfilename')
         self.save_dialog = self.patch(app, 'asksaveasfilename')
         # unless a test says otherwise, every question is cancelled
@@ -52,6 +53,7 @@ class EditorTest(unittest.TestCase):
         app.FILE = ''
         app.LINE_ENDING = os.linesep
         app.MIXED_LINES = app.ZERO_SIGN = app.ON_DISK = None
+        app.ZERO_COUNT = 0
         app.ENCODING = app.textfile.DEFAULT
         app.notepad = app.Interface(self.window)
         self.text = app.notepad.text_area

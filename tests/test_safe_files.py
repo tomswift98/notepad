@@ -1,8 +1,11 @@
 """Checks that saving keeps every byte the user did not change, and never leaves a damaged file."""
 import errno
+import io
 import os
 import random
+import signal
 import stat
+import struct
 import sys
 import time
 import unittest
@@ -14,6 +17,7 @@ import safefile
 import textfile
 
 LINUX = sys.platform.startswith('linux')
+SET_FLAGS = 0x40006602 | struct.calcsize('l') << 16
 
 
 class ExactTest(EditorTest):
@@ -61,6 +65,26 @@ class ExactTest(EditorTest):
             self.assertEqual(self.read(path), data)
         self.assertEqual(self.error.call_count, 3)
 
+    @unittest.skipIf(os.name == 'nt', 'needs a pipe with a name')
+    def test_refuses_what_is_not_a_file(self):
+        path = os.path.join(self.folder, 'pipe')
+        os.mkfifo(path)
+        signal.signal(signal.SIGALRM, lambda *_: self.fail('it waits for the pipe'))
+        self.addCleanup(signal.alarm, 0)
+        signal.alarm(10)
+        self.assertFalse(app.open_path(path))
+        self.assertFalse(app.open_path(os.devnull))
+        self.assertEqual(self.error.call_count, 2)
+        with self.assertRaises(OSError):
+            safefile.write(path, b'new', self.folder)
+
+        # a file that turned into something else in the meantime
+        self.open(self.path('a.txt', b'one'))
+        os.unlink(app.FILE)
+        os.mkfifo(app.FILE)
+        self.assertFalse(app.save_file())
+        self.assertEqual(self.error.call_count, 3)
+
     def test_refuses_what_tk_cannot_show(self):
         path = self.path('a.txt', b'hello')
         with mock.patch.object(app.notepad, 'get_text', return_value='hell'):
@@ -90,10 +114,25 @@ class ExactTest(EditorTest):
         app.save_file()
         self.assertEqual(self.read(path), b'three\r\nfour\r\nfive')
 
+    def test_asks_about_more_signs_for_zero_bytes(self):
+        path = self.path('a.txt', b'a\0b\0\n')
+        self.open(path)
+        self.text.delete('1.0')
+        self.assertTrue(app.save_file())
+        self.ask_ok.assert_not_called()
+        self.text.insert('end-1c', '\u2400')
+        self.assertFalse(app.save_file())
+        self.assertEqual(self.read(path), b'\0b\0\n')
+        self.ask_ok.return_value = True
+        for _ in range(2):
+            self.assertTrue(app.save_file())
+        self.assertEqual(self.read(path), b'\0b\0\n\0')
+        self.assertEqual(self.ask_ok.call_count, 2)  # not again for the ones that were saved
+
     def test_new_document_forgets_the_old_one(self):
         self.open(self.path('a.txt', b'one\r\ntwo\n\0'))
         app.new_file()
-        self.assertEqual((app.MIXED_LINES, app.ZERO_SIGN, app.ON_DISK), (None, None, None))
+        self.assertEqual((app.MIXED_LINES, app.ZERO_SIGN, app.ZERO_COUNT, app.ON_DISK), (None, None, 0, None))
 
     def test_pasted_line_endings(self):
         path = self.path('a.txt', b'x\n')
@@ -217,6 +256,107 @@ class SafeFileTest(EditorTest):
             with self.assertRaises(OSError):
                 safefile.write(path, b'new', self.spare)
         self.assertEqual(self.read(path), b'precious')
+
+    def test_a_copy_that_cannot_be_deleted_is_no_failure(self):
+        path = self.path('a.txt', b'old')
+        with self.elsewhere, mock.patch.object(safefile.os, 'unlink', side_effect=OSError(errno.EIO, 'broken')):
+            safefile.write(path, b'new', self.spare)
+        self.assertEqual(self.read(path), b'new')
+        self.assertEqual(len(self.leftovers()), 1)
+
+    def test_long_names(self):
+        for name in ('x' * 250, '\u6f22' * 84):
+            path = os.path.join(self.folder, name)
+            try:
+                self.path(name, b'old')
+            except OSError:
+                continue  # the system does not take such a name
+            for swap in (False, LINUX):
+                with mock.patch.object(safefile, 'may_be_replaced', return_value=swap):
+                    safefile.write(path, b'new', self.spare)
+                self.assertEqual(self.read(path), b'new')
+
+    def crash_while_saving(self, path, data):
+        """Leave behind what is there if the program ends in the middle of a save."""
+        class Crash(BaseException):
+            pass
+
+        def crash(target, _):
+            with open(target, 'r+b') as f:
+                f.write(data)
+            raise Crash
+
+        with self.elsewhere, mock.patch.object(safefile, 'write_into', side_effect=crash):
+            with self.assertRaises(Crash):
+                safefile.write(path, b'new', os.path.dirname(app.settings.PATH))
+
+    def test_tells_where_the_old_contents_are_after_a_crash(self):
+        path = self.path('a.txt', b'precious')
+        self.path('b.txt', b'other')
+        self.crash_while_saving(path, b'n')
+        copy, = self.leftovers()
+        self.open(path)
+        self.warning.assert_called_once()
+        self.assertIn(os.path.join(os.path.realpath(self.folder), copy), self.warning.call_args[0][1])
+        self.assertEqual(self.read(os.path.join(self.folder, copy)), b'precious')
+        self.open(os.path.join(self.folder, 'b.txt'))
+        self.warning.assert_called_once()
+
+    def test_a_copy_that_is_not_needed_goes_away(self):
+        path = self.path('a.txt', b'precious')
+        self.crash_while_saving(path, b'')
+        self.assertEqual(len(self.leftovers()), 1)
+        self.open(path)
+        self.warning.assert_not_called()
+        self.assertEqual(self.leftovers(), [])
+
+    def test_finds_a_copy_in_the_spare_folder(self):
+        path = self.path('a.txt', b'precious')
+        os.mkdir(os.path.join(self.folder, 'c'))
+        other = self.path(os.path.join('c', 'a.txt'), b'another')
+        make = safefile.tempfile.mkstemp
+
+        def only_spare(dir, **options):
+            if dir != os.path.dirname(app.settings.PATH):
+                raise PermissionError(errno.EACCES, 'no')
+            return make(dir=dir, **options)
+
+        with mock.patch.object(safefile.tempfile, 'mkstemp', side_effect=only_spare):
+            self.crash_while_saving(path, b'n')
+        self.open(other)  # has the same name, but is in another folder
+        self.warning.assert_not_called()
+        self.open(path)
+        self.warning.assert_called_once()
+
+    @unittest.skipUnless(LINUX, 'only Linux has these')
+    def test_settings_of_the_system_have_to_be_taken_whole(self):
+        class Setting(io.BytesIO):
+            def write(self, data):
+                return super().write(data[:4])
+
+        with mock.patch.object(safefile, 'open', create=True, side_effect=lambda *_, **__: Setting()), \
+                mock.patch.object(safefile, 'check_kind'), \
+                mock.patch.object(safefile.os.path, 'exists', return_value=True):
+            safefile.write('/proc/sys/none', b'1234', self.spare)
+            with self.assertRaises(OSError):
+                safefile.write('/proc/sys/none', b'12345', self.spare)
+
+    @unittest.skipUnless(LINUX, 'files are only swapped on Linux')
+    def test_keeps_attributes(self):
+        path = self.path('a.txt', b'old')
+        with open(path, 'rb') as f:
+            try:
+                safefile.fcntl.ioctl(f, SET_FLAGS, struct.pack('l', safefile.file_flags(f.fileno()) | 0x40))
+            except OSError:
+                self.skipTest('this disk has none')
+            flags = safefile.file_flags(f.fileno())
+        self.assertTrue(flags & 0x40)  # chattr +d
+        number = os.stat(path).st_ino
+        with mock.patch.object(safefile, 'may_be_replaced', return_value=True):
+            safefile.write(path, b'new', self.spare)
+        with open(path, 'rb') as f:
+            self.assertEqual((f.read(), safefile.file_flags(f.fileno())), (b'new', flags))
+        self.assertEqual(os.stat(path).st_ino, number)  # written in place instead
 
     @unittest.skipUnless(LINUX, 'files are only swapped on Linux')
     def test_swapping_fails_safely(self):
