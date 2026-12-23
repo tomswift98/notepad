@@ -297,7 +297,8 @@ class SafeFileTest(EditorTest):
         copy, = self.leftovers()
         self.open(path)
         self.warning.assert_called_once()
-        self.assertIn(os.path.join(os.path.realpath(self.folder), copy), self.warning.call_args[0][1])
+        shown, = [line for line in self.warning.call_args[0][1].split('\n') if line.endswith(safefile.COPY)]
+        self.assertTrue(os.path.samefile(shown, os.path.join(self.folder, copy)))  # Windows can spell a folder two ways
         self.assertEqual(self.read(os.path.join(self.folder, copy)), b'precious')
         self.open(os.path.join(self.folder, 'b.txt'))
         self.warning.assert_called_once()
