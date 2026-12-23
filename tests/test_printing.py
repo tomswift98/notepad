@@ -63,6 +63,18 @@ class LayoutTest(unittest.TestCase):
         self.assertEqual(wrap('x' * 25), ['x' * 10, 'x' * 10, 'x' * 5])
         self.assertEqual(wrap(''), [''])
         self.assertEqual(''.join(wrap('y' * 5000)), 'y' * 5000)
+        self.assertEqual(wrap('one two  ' * 100), ['one two'] * 99 + ['one two  '])
+
+    def test_a_very_long_line_does_not_take_forever(self):
+        measured = []
+
+        def measure(text):
+            measured.append(len(text))
+            return 6.0 * len(text)
+        text = '{"key":1}, ' * 10000
+        rows = printing.wrap_line(text, 600, measure)
+        self.assertEqual(' '.join(rows).split(), text.split())
+        self.assertLess(sum(measured), 50 * len(text))  # and not some of it for each row
 
     def test_pages(self):
         # 9 inches is 54 rows, of which the header and the footer use 4
@@ -277,6 +289,18 @@ class WindowTest(EditorTest):
         app.notepad.dialog.main_button.invoke()
         self.assertTrue(self.read(path).startswith(b'%PDF-'))
         self.assertEqual(self.save_dialog.call_args[1]['initialfile'], 'Untitled.pdf')
+
+    def test_print_to_file_without_the_page_keeps_the_file(self):
+        self.write('hello')
+        app.notepad.show_print()
+        dialog = app.notepad.dialog
+        dialog.to_file.set(True)
+        dialog.some_pages.set(True)
+        dialog.pages.insert(0, '9')
+        self.save_dialog.return_value = path = self.path('out.pdf', b'precious')
+        dialog.main_button.invoke()
+        self.assertEqual(self.read(path), b'precious')
+        self.assertIn('page 9', self.info.call_args[0][1])
 
 
 class ClassicTest(EditorTest):

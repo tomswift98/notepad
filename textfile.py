@@ -8,15 +8,18 @@ import codecs
 import os
 import re
 from bisect import bisect_left
-from collections import Counter
+from collections import Counter, deque
 
 ANSI = 'ANSI'
 UNICODE = 'Unicode'
 UNICODE_BIG_ENDIAN = 'Unicode big endian'
 UTF_8 = 'UTF-8'
-UTF_8_MARKED = 'UTF-8 with a mark'  # a file that starts with a byte order mark, which is kept
+# These keep the byte order mark at the start of a file, or the lack of one
+UTF_8_MARKED = 'UTF-8 with a mark'
+UNICODE_UNMARKED = 'Unicode without a mark'
+UNICODE_BIG_ENDIAN_UNMARKED = 'Unicode big endian without a mark'
 
-# What Notepad offers, in its order. UTF_8_MARKED counts as UTF-8 there.
+# What Notepad offers, in its order. The other three count as one of these, see choice_for.
 CHOICES = (ANSI, UNICODE, UNICODE_BIG_ENDIAN, UTF_8)
 
 # The codec, and the bytes the file starts with. "ANSI" is what Windows calls the encoding
@@ -27,7 +30,11 @@ CODECS = {
     UNICODE_BIG_ENDIAN: ('utf-16-be', codecs.BOM_UTF16_BE),
     UTF_8: ('utf-8', b''),
     UTF_8_MARKED: ('utf-8', codecs.BOM_UTF8),
+    UNICODE_UNMARKED: ('utf-16-le', b''),
+    UNICODE_BIG_ENDIAN_UNMARKED: ('utf-16-be', b''),
 }
+# The same encoding, with the mark that Notepad does not give it by itself, or without the one that it does
+OTHER_MARK = {UTF_8: UTF_8_MARKED, UNICODE: UNICODE_UNMARKED, UNICODE_BIG_ENDIAN: UNICODE_BIG_ENDIAN_UNMARKED}
 
 # for new documents, and files in which every encoding looks the same
 DEFAULT = ANSI if os.name == 'nt' else UTF_8
@@ -35,7 +42,7 @@ DEFAULT = ANSI if os.name == 'nt' else UTF_8
 
 def choice_for(encoding):
     """Return what to show for an encoding in the list of choices."""
-    return UTF_8 if encoding == UTF_8_MARKED else encoding
+    return next((choice for choice, other in OTHER_MARK.items() if other == encoding), encoding)
 
 
 def decode(data, chosen=None):
@@ -43,9 +50,14 @@ def decode(data, chosen=None):
 
     The encoding is recognized from the contents, unless the user chose one of CHOICES."""
     if chosen:
-        encoding = UTF_8_MARKED if chosen == UTF_8 and data.startswith(CODECS[UTF_8_MARKED][1]) else chosen
+        encoding = chosen
+        if chosen == UTF_8:
+            if data.startswith(CODECS[UTF_8_MARKED][1]):
+                encoding = UTF_8_MARKED
+        elif data and not data.startswith(CODECS[chosen][1]):  # an empty file can still get its mark
+            encoding = OTHER_MARK[chosen]
         codec, mark = CODECS[encoding]
-        return data[len(mark) if data.startswith(mark) else 0:].decode(codec, error_handling(codec, 'strict')), encoding
+        return data[len(mark):].decode(codec, error_handling(codec, 'strict')), encoding
     for encoding in (UNICODE, UNICODE_BIG_ENDIAN, UTF_8_MARKED):
         codec, mark = CODECS[encoding]
         if data.startswith(mark):
@@ -94,9 +106,15 @@ LINE_ENDINGS = re.compile('\r\n|\r|\n')
 
 def split_line_ending(text):
     """Return the text with plain \\n line endings, and the line ending it had most."""
-    found = Counter(LINE_ENDINGS.findall(text))
-    line_ending = max(('\r\n', '\n', '\r'), key=lambda ending: found[ending]) if found else os.linesep
-    return LINE_ENDINGS.sub('\n', text), line_ending
+    found = count_line_endings(text)
+    line_ending = max(found, key=found.get) if any(found.values()) else os.linesep
+    return text.replace('\r\n', '\n').replace('\r', '\n'), line_ending
+
+
+def count_line_endings(text):
+    """Return how many there are of each kind. Much faster than LINE_ENDINGS for a large file."""
+    pairs = text.count('\r\n')
+    return {'\r\n': pairs, '\n': text.count('\n') - pairs, '\r': text.count('\r') - pairs}
 
 
 def describe_line_ending(line_ending, mixed_lines=None):
@@ -128,15 +146,16 @@ class MixedLines:
 
 def mixed_lines(text):
     """Return a MixedLines, or None if all line endings are the same."""
-    return MixedLines(text) if len(set(LINE_ENDINGS.findall(text))) > 1 else None
+    kinds = sum(count > 0 for count in count_line_endings(text).values())
+    return MixedLines(text) if kinds > 1 else None
 
 
 def matching_lines(old, new):
-    """Return the pairs of indexes of lines that are the same in two versions, or were edited in place.
+    """Return the pairs of indexes of lines that are the same in two versions, were moved, or were edited in place.
 
     Like a tool that shows the differences: it looks for lines that exist once in both versions, and fills in
     what is between them. That is fast for large files too."""
-    pairs = []
+    pairs, edited = [], []
     parts = [(0, len(old), 0, len(new))]
     while parts:
         a, a_end, b, b_end = parts.pop()
@@ -155,7 +174,22 @@ def matching_lines(old, new):
                 a, b = i, j
             # each part starts with its anchor, which the first loop takes away
         else:
-            pairs += zip(range(a, a_end), range(b, b_end))
+            edited.append((a, a_end, b, b_end))
+
+    # what is left can still be somewhere else
+    old_left = set(range(len(old))).difference(i for i, _ in pairs)
+    new_left = set(range(len(new))).difference(j for _, j in pairs)
+    places = {}
+    for i in sorted(old_left):
+        places.setdefault(old[i], deque()).append(i)
+    for j in sorted(new_left):
+        if places.get(new[j]):
+            i = places[new[j]].popleft()
+            pairs.append((i, j))
+            old_left.remove(i)
+            new_left.remove(j)
+    for a, a_end, b, b_end in edited:
+        pairs += zip((i for i in range(a, a_end) if i in old_left), (j for j in range(b, b_end) if j in new_left))
     return pairs
 
 

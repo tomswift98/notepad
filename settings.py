@@ -9,6 +9,8 @@ import logging as log
 import os
 import sys
 
+import safefile
+
 
 def default_path():
     home = os.path.expanduser('~')
@@ -27,11 +29,12 @@ PATH = default_path()
 def load():
     """Return the saved settings, or an empty dictionary. Never fails, the file is not that important."""
     try:
+        safefile.check_kind(PATH)  # a pipe or a device could keep Notepad waiting forever
         with open(PATH, encoding='utf-8') as f:
             values = json.load(f)
     except FileNotFoundError:
         return {}
-    except (OSError, ValueError, RecursionError) as error:
+    except (OSError, ValueError, RecursionError, MemoryError) as error:
         log.error('unable to read the settings: %s', error)
         return {}
     return values if isinstance(values, dict) else {}
@@ -41,9 +44,10 @@ def save(values):
     """Write the settings. The old ones stay if that fails."""
     temporary = PATH + '.new'
     try:
-        os.makedirs(os.path.dirname(PATH), exist_ok=True)
+        safefile.make_folder(os.path.dirname(PATH))
         with open(temporary, 'w', encoding='utf-8') as f:
             json.dump(values, f, indent=4)
+        safefile.inherit_owner(temporary)
         os.replace(temporary, PATH)
     except OSError as error:
         log.error('unable to save the settings: %s', error)
@@ -58,8 +62,21 @@ def number(values, name, lowest, highest, default=None):
 
 
 def text(values, name, default=None):
+    """Return a text that can be shown, or the default."""
     value = values.get(name)
-    return value if isinstance(value, str) else default
+    if isinstance(value, str):
+        try:
+            value.encode('utf-8')  # half of a character stops Tk
+            return value
+        except UnicodeEncodeError:
+            pass
+    return default
+
+
+def folder(values, name):
+    """Return a path, or None. On Linux, its name can have characters that cannot be shown."""
+    value = values.get(name)
+    return value if isinstance(value, str) else None
 
 
 def flag(values, name, default=False):

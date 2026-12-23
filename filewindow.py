@@ -5,11 +5,13 @@ Windows Classic theme, but show the places of Linux. Windows and Mac have their 
 # the GLWT Public License (see LICENSE), or the GNU General Public License
 # version 3 or any later version (see LICENSE-GPL-3.0).
 
+import errno
 import fnmatch
 import logging as log
 import math
 import os
 import re
+import threading
 import time
 import tkinter.filedialog
 from collections import namedtuple
@@ -17,6 +19,7 @@ from tkinter import Button, Canvas, Entry, Frame, Label, Menu, Menubutton, Photo
     TclError, Toplevel, font, messagebox, ttk
 
 import look
+import safefile
 import textfile
 
 NETWORK_TYPES = ('nfs', 'nfs4', 'cifs', 'smb3', 'smbfs', 'fuse.sshfs', 'davfs', 'fuse.davfs')
@@ -45,6 +48,67 @@ def asksaveasfilename(encodingvariable=None, **options):
     return FileWindow(save=True, encodingvariable=encodingvariable, **options).ask()
 
 
+# --- waiting for drives
+
+# The system can wait forever for a network drive that is gone. So look at files in a second thread, and leave
+# it behind if nothing comes back for this many seconds. A disk that was asleep needs a few to wake up.
+PATIENCE = 10
+PATIENCE_FOR_ONE = 2  # for something that is only one of many in a folder
+no_answer = {}  # when a path did not answer, to not wait for it again soon
+
+
+def gather(iterator, patience):
+    """Return a list of what comes out of an iterator, and whether that was all. Stop when it takes too long."""
+    found, problems = [], []
+
+    def run():
+        try:
+            for thing in iterator:
+                found.append(thing)
+        except Exception as error:
+            problems.append(error)
+
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    count = -1
+    while thread.is_alive() and len(found) > count:  # a slow drive is fine as long as there is progress
+        count = len(found)
+        thread.join(patience)
+    complete = not thread.is_alive()
+    if problems:
+        raise problems[0]
+    return found[:], complete
+
+
+def in_time(function, *arguments, patience=None):
+    """Call a function that looks at files. Raise TimeoutError if it does not come back."""
+    found, complete = gather((function(*arguments) for _ in range(1)), patience or PATIENCE)
+    if not complete:
+        raise TimeoutError(errno.ETIMEDOUT, 'It does not answer')
+    return found[0]
+
+
+def was_silent(path):
+    """Return whether a path did not answer in the last minute."""
+    return time.monotonic() - no_answer.get(path, -math.inf) < 60
+
+
+def each_in_time(function, paths):
+    """Call a function for each path. Return a dictionary of the results, without those that do not come back."""
+    results = {}
+    patience = PATIENCE_FOR_ONE
+    left = [path for path in paths if not was_silent(path)]
+    while left:
+        found, complete = gather((function(path) for path in left), patience)
+        results.update(zip(left, found))
+        if complete or len(found) == len(left):
+            break
+        no_answer[left[len(found)]] = time.monotonic()
+        left = left[len(found) + 1:]
+        patience = PATIENCE_FOR_ONE / 10  # the others that are slow are probably on the same drive
+    return results
+
+
 # --- the places
 
 
@@ -61,16 +125,21 @@ def desktop_folder():
     except (OSError, UnicodeError):
         pass
     folder = os.path.normpath(folder)
-    return folder if os.path.isdir(folder) and folder != os.path.normpath(home) else None
+    try:
+        found = folder != os.path.normpath(home) and in_time(os.path.isdir, folder, patience=PATIENCE_FOR_ONE)
+    except TimeoutError:
+        found = False
+    return folder if found else None
 
 
 def mounted_drives():
     """Return the folders of drives such as USB sticks, followed by those of network drives."""
     drives, network = [], []
     try:
-        with open('/proc/mounts', encoding='utf-8', errors='surrogateescape') as f:
+        # the system only writes plain spaces and line breaks in another way, not the many other kinds there are
+        with open('/proc/mounts', encoding='utf-8', errors='surrogateescape', newline='\n') as f:
             for line in f:
-                _, folder, kind = line.split()[:3]
+                _, folder, kind = line.split(' ')[:3]
                 folder = re.sub(r'\\([0-7]{3})', lambda match: chr(int(match.group(1), 8)), folder)
                 if kind in NETWORK_TYPES:
                     network.append(folder)
@@ -81,7 +150,7 @@ def mounted_drives():
     try:
         # where the file managers of most desktops connect to other computers
         desktop = '/run/user/%d/gvfs' % os.getuid()
-        network += [os.path.join(desktop, name) for name in os.listdir(desktop)]
+        network += [os.path.join(desktop, name) for name in in_time(os.listdir, desktop, patience=PATIENCE_FOR_ONE)]
     except OSError:
         pass
     return sorted(drives) + sorted(network)
@@ -100,18 +169,44 @@ def matches(name, patterns):
 
 def list_folder(folder, patterns):
     """Return the folders and matching files in a folder. Raise OSError if it cannot be read."""
+    def look_in():
+        with os.scandir(folder) as entries:
+            for entry in entries:
+                # do not follow links yet, because they can lead to a drive that does not answer
+                yield entry.name, entry.path, None if entry.is_symlink() else kind_of(entry)
+
+    found, complete = gather(look_in(), PATIENCE)
+    if not complete:
+        no_answer[folder] = time.monotonic()
+        raise TimeoutError(errno.ETIMEDOUT, 'It does not answer')
+    links = each_in_time(kind_of_path, [path for _, path, kind in found if kind is None])
+
     folders, files = [], []
-    with os.scandir(folder) as entries:
-        for entry in entries:
-            try:
-                if entry.is_dir():
-                    if not entry.name.startswith('.'):
-                        folders.append(Item(entry.name, entry.path, True, 'folder'))
-                elif entry.is_file() and matches(entry.name, patterns):
-                    files.append(Item(entry.name, entry.path, False, 'file'))
-            except OSError:
-                pass  # say, a link that goes in circles
+    for name, path, kind in found:
+        kind = kind or links.get(path)
+        if kind == 'folder' and not name.startswith('.'):
+            folders.append(Item(name, path, True, 'folder'))
+        elif kind == 'file' and matches(name, patterns):
+            files.append(Item(name, path, False, 'file'))
     return sorted(folders, key=lambda item: in_order(item.name)) + sorted(files, key=lambda item: in_order(item.name))
+
+
+def kind_of(entry):
+    """Return 'folder', 'file' or 'other' for something that is not a link."""
+    try:
+        return 'folder' if entry.is_dir() else 'file' if entry.is_file() else 'other'
+    except OSError:
+        return 'other'
+
+
+def kind_of_path(path):
+    """The same for a path, or 'other' if there is nothing, say for a link that goes in circles."""
+    return 'folder' if os.path.isdir(path) else 'file' if os.path.isfile(path) else 'other'
+
+
+def find_encoding(path):
+    safefile.check_kind(path)
+    return textfile.detect(path)
 
 
 # --- the list of files
@@ -308,6 +403,7 @@ class DetailsView(FileView):
     def __init__(self, master, images, on_select, on_open, on_up):
         FileView.__init__(self, master, images, on_select, on_open, on_up)
         self.sorted_by = None
+        self.infos = {}
         self.config(width=look.pixels(self, 450), height=look.pixels(self, 280))
         self.grid_propagate(False)
         self.rowconfigure(0, weight=1)
@@ -358,14 +454,13 @@ class DetailsView(FileView):
     def take_focus(self):
         self.tree.focus_set()
 
-    @staticmethod
-    def details(item):
+    def details(self, item):
         """Return the size, type and time to sort by, and how to show them."""
         try:
-            info = os.stat(item.path)
+            info = self.infos[item.path]
             size, changed = info.st_size, info.st_mtime
             shown_time = time.strftime('%m/%d/%Y %I:%M %p', time.localtime(changed))
-        except (OSError, ValueError, OverflowError):
+        except (KeyError, OSError, ValueError, OverflowError):
             size, changed, shown_time = 0, 0, ''
         if item.is_folder:
             return ('', 'File Folder', changed), ('', 'File Folder', shown_time)
@@ -374,6 +469,8 @@ class DetailsView(FileView):
         return (size, kind, changed), ('{:,} KB'.format(math.ceil(size / 1024)), kind, shown_time)
 
     def fill(self):
+        self.infos = each_in_time(stat_or_none, [item.path for item in self.items])
+        self.infos = {path: info for path, info in self.infos.items() if info}
         self.tree.delete(*self.tree.get_children())
         for i, item in enumerate(self.items):
             self.tree.insert('', 'end', i, text=' ' + item.name, image=self.images[item.icon],
@@ -418,6 +515,13 @@ class DetailsView(FileView):
         return self.tree, x + icon, y, width - icon, height + 2
 
 
+def stat_or_none(path):
+    try:
+        return os.stat(path)
+    except OSError:
+        return None
+
+
 # --- the window
 
 
@@ -459,7 +563,7 @@ class FileWindow(Toplevel):
         self.bind('<KP_Enter>', self.on_enter)
         self.bind('<Escape>', lambda _: self.destroy())
         self.bind('<F4>', lambda _: self.look_in.event_generate('<Down>'))
-        self.bind('<F5>', lambda _: self.refresh())
+        self.bind('<F5>', self.on_refresh_key)
 
         # A file with another extension would be missing from the list of text documents
         if initialfile and not matches(initialfile, self.patterns):
@@ -468,7 +572,7 @@ class FileWindow(Toplevel):
         self.first_name = initialfile or self.pattern_text()
         self.fill_in(self.first_name)
         for place in (initialdir, self.home, '/'):
-            if place and os.path.isdir(place) and self.go(os.path.abspath(place), complain=False):
+            if place and not was_silent(single_slash(place)) and self.go(os.path.abspath(place), complain=False):
                 break
 
         look.place_over(self, parent)
@@ -599,12 +703,13 @@ class FileWindow(Toplevel):
 
     def go(self, location, complain=True, remember=True):
         """Show a folder. Return whether that worked."""
+        location = single_slash(location)
         try:
             items = list_folder(location, self.patterns)
-        except OSError as error:
+        except (OSError, ValueError) as error:  # a name in the settings can be impossible
             log.error('unable to list %s: %s', location, error)
             if complain:
-                self.complain('%s is not accessible.\n\n%s.' % (location, error.strerror))
+                self.not_accessible(location, error)
             self.place.set(self.location or '')
             return False
         if remember and self.location not in (None, location):
@@ -623,8 +728,17 @@ class FileWindow(Toplevel):
         self.chosen_file = None
         self.view.show(items)
 
+    def on_refresh_key(self, _):
+        no_answer.clear()  # the drive may be back
+        self.refresh()
+
     def refresh(self):
-        self.go(self.location, remember=False)
+        """List the files again. The name in the box still belongs to the same file."""
+        chosen = self.chosen_file
+        if self.go(self.location, remember=False) and chosen:
+            self.chosen_file = chosen
+            if chosen in self.view.items:
+                self.view.select(self.view.items.index(chosen))
 
     def go_up(self):
         if self.location != '/':
@@ -708,7 +822,11 @@ class FileWindow(Toplevel):
             self.chosen_file = item
             if self.encoding is not None and not self.save:
                 self.encoding_was_chosen = False
-                self.encoding_box.set(textfile.choice_for(textfile.detect(item.path)))
+                try:
+                    encoding = in_time(find_encoding, item.path, patience=PATIENCE_FOR_ONE)
+                except OSError:
+                    encoding = textfile.DEFAULT
+                self.encoding_box.set(textfile.choice_for(encoding))
 
     def choose_folder(self, item):
         self.chosen_folder = item
@@ -742,7 +860,7 @@ class FileWindow(Toplevel):
     def on_type(self, _):
         self.type_box.selection_clear()
         self.patterns = self.file_types[self.type_box.current()][1]
-        if not self.name.get() or is_pattern(self.name.get()):
+        if not self.chosen_file and (not self.name.get() or is_pattern(self.name.get())):
             self.fill_in(self.pattern_text())
         self.refresh()
 
@@ -759,19 +877,23 @@ class FileWindow(Toplevel):
         if self.chosen_folder:
             self.go(self.chosen_folder.path)
             return
-        if self.chosen_file:
-            path, exact = self.chosen_file.path, True  # may have characters that cannot be shown
-        else:
-            path, exact = self.typed_path()
-            if not path:
+        path = None
+        try:
+            if self.chosen_file:
+                path, exact = self.chosen_file.path, True  # may have characters that cannot be shown
+            else:
+                path, exact = self.typed_path()
+                if not path:
+                    return
+            if in_time(os.path.isdir, path):
+                if self.go(os.path.abspath(path)):
+                    self.fill_in(self.first_name)
+                    self.name_box.selection_range(0, 'end')
                 return
-        if os.path.isdir(path):
-            if self.go(os.path.abspath(path)):
-                self.fill_in(self.first_name)
-                self.name_box.selection_range(0, 'end')
-            return
-
-        path = self.check_save(path, exact) if self.save else self.check_open(path, exact)
+            path = self.check_save(path, exact) if self.save else self.check_open(path, exact)
+        except TimeoutError as error:
+            self.not_accessible(path or self.name.get(), error)
+            path = None
         if not path:
             self.name_box.focus_set()
             self.name_box.selection_range(0, 'end')
@@ -783,19 +905,22 @@ class FileWindow(Toplevel):
 
     def typed_path(self):
         """Return the path for the name in the box, and whether to take it literally, without adding .txt."""
-        text = self.name.get().strip()
+        text = self.name.get()
+        if text != text.strip() and in_time(os.path.lexists, os.path.join(self.location, text)):
+            return single_slash(os.path.normpath(os.path.join(self.location, text))), True
+        text = text.strip()
         exact = len(text) > 2 and text[0] == text[-1] == '"'
         if exact:
             text = text[1:-1]
         if not text:
             return None, False
         path = os.path.join(self.location, text)
-        if not exact and not os.path.lexists(path):
+        if not exact and not in_time(os.path.lexists, path):
             if is_pattern(os.path.basename(text)):
                 self.use_pattern(os.path.join(self.location, os.path.expanduser(text)), '/' in text)
                 return None, False
             path = os.path.join(self.location, os.path.expanduser(text))
-        return os.path.normpath(path), exact
+        return single_slash(os.path.normpath(path)), exact
 
     def use_pattern(self, path, has_folder):
         """Show only certain files, for a name like *.log or ~/notes/*.md"""
@@ -809,12 +934,12 @@ class FileWindow(Toplevel):
 
     def check_open(self, path, exact):
         """Return the path of the file to open, or None after telling the user what is wrong."""
-        if not os.path.exists(path) and not exact and not has_extension(path) \
-                and os.path.exists(path + self.default_extension):
+        if not in_time(os.path.exists, path) and not exact and not has_extension(path) \
+                and in_time(os.path.exists, path + self.default_extension):
             path += self.default_extension
-        if os.path.isfile(path):
+        if in_time(os.path.isfile, path):
             return path
-        if os.path.exists(path):
+        if in_time(os.path.exists, path):
             self.complain('%s\nThis is not a file that can be opened.' % path)
         else:
             self.complain('%s\nFile not found.\nPlease verify the correct file name was given.' % path)
@@ -824,17 +949,20 @@ class FileWindow(Toplevel):
         """Return the path to save to, or None if that is impossible or would replace a file to be kept."""
         if not exact and not has_extension(path) and self.patterns != ('*',):
             path += self.default_extension
-        if not os.path.isdir(os.path.dirname(path)):
+        if not in_time(os.path.isdir, os.path.dirname(path)):
             self.complain('%s\nPath does not exist.\nPlease verify the correct path was given.' % path)
             return None
-        if os.path.exists(path):
-            if not os.path.isfile(path):
+        if in_time(os.path.exists, path):
+            if not in_time(os.path.isfile, path):
                 self.complain('%s\nThere is something else with this name.\nPlease choose another.' % path)
                 return None
             if not messagebox.askyesno(self.title(), '%s already exists.\nDo you want to replace it?' % path,
                                        icon='warning', default='no', parent=self):
                 return None
         return path
+
+    def not_accessible(self, path, error):
+        self.complain('%s is not accessible.\n\n%s.' % (path, getattr(error, 'strerror', None) or error))
 
     def complain(self, message):
         messagebox.showwarning(self.title(), message, parent=self)
@@ -902,6 +1030,11 @@ class FileWindow(Toplevel):
             return
         self.refresh()
         self.select_name(new_name)
+
+
+def single_slash(path):
+    """Python keeps two slashes at the start of a path, because some systems give them a meaning. Linux does not."""
+    return '/' + path.lstrip('/')
 
 
 def is_pattern(name):

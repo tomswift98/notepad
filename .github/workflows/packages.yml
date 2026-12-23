@@ -52,27 +52,29 @@ jobs:
       - name: Check the package
         run: |
           apt-get install -y ./dist/*.deb
-          xvfb-run -a timeout 10 python-notepad || [ $? -eq 124 ]
+          xvfb-run -a timeout 10 notepad.old || [ $? -eq 124 ]
+          # the same check as for the program, but with the files of the package
+          PYTHONPATH=/usr/share/notepad.old xvfb-run -a python3 packaging/start.py --self-test
       # The same as on the Releases page, but from a folder, and with a key that is thrown away
       - name: Check that apt can install it by name
         run: |
-          apt-get remove -y python-notepad
+          apt-get remove -y notepad.old
           export GNUPGHOME="$(mktemp -d)"
           gpg --batch --passphrase '' --quick-generate-key 'Notepad test' ed25519 sign never
           export APT_SIGNING_KEY="$(gpg --batch --armor --export-secret-keys)"
           mkdir /tmp/source
           cp dist/*.deb /tmp/source
           packaging/build_apt_source.sh /tmp/source file:/tmp/source/
-          cp /tmp/source/python-notepad.sources /etc/apt/sources.list.d
+          cp /tmp/source/notepad.old.sources /etc/apt/sources.list.d
           apt-get update --error-on=any
-          apt-get install -y python-notepad
-          dpkg-query -W python-notepad | grep -F "$VERSION"
+          apt-get install -y notepad.old
+          dpkg-query -W notepad.old | grep -F "$VERSION"
       - name: Pack
         run: |
           mkdir upload
           cp dist/*.deb upload
           tar -czf "upload/Notepad-$VERSION-linux-x86_64.tar.gz" -C dist notepad -C .. LICENSE LICENSE-GPL-3.0 \
-            -C packaging LICENSE-tkdnd
+            -C packaging LICENSE-tkdnd LICENSE-libraries
       - uses: actions/upload-artifact@v7
         with:
           name: linux
@@ -100,9 +102,10 @@ jobs:
       - name: Pack
         run: |
           mkdir upload
-          cp LICENSE LICENSE-GPL-3.0 packaging/LICENSE-tkdnd dist
+          cp LICENSE LICENSE-GPL-3.0 packaging/LICENSE-tkdnd packaging/LICENSE-libraries dist
           cd dist
-          7z a "../upload/Notepad-$VERSION-windows.zip" notepad.exe LICENSE LICENSE-GPL-3.0 LICENSE-tkdnd
+          7z a "../upload/Notepad-$VERSION-windows.zip" notepad.exe LICENSE LICENSE-GPL-3.0 LICENSE-tkdnd \
+            LICENSE-libraries
       - uses: actions/upload-artifact@v7
         with:
           name: windows

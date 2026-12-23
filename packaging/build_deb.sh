@@ -1,11 +1,11 @@
 #!/bin/sh
-# Build dist/python-notepad_VERSION_all.deb, for Debian, Ubuntu, Mint and MX Linux.
+# Build dist/notepad.old_VERSION_all.deb, for Debian, Ubuntu, Mint and MX Linux.
 # Usage: packaging/build_deb.sh VERSION
 set -eu
 
 version=${1:?give a version, such as 1.0}
 cd "$(dirname "$0")/.."
-name=python-notepad
+name=notepad.old  # was python-notepad until 1.1, which it replaces
 build=$(mktemp -d)
 trap 'rm -rf "$build"' EXIT
 chmod 755 "$build"
@@ -20,8 +20,12 @@ install -Dm644 images/notepad-icon-48.png "$build/usr/share/icons/hicolor/48x48/
 install -Dm644 packaging/$name.desktop "$build/usr/share/applications/$name.desktop"
 
 cat > "$build/usr/bin/$name" <<END
-#!/bin/sh
-exec /usr/bin/python3 /usr/share/$name/notepad.py "\$@"
+#!/usr/bin/python3
+# Import the program instead of running its file, because Python only keeps the compiled form of what it imports
+import sys
+sys.path[0] = '/usr/share/$name'
+import notepad
+notepad.main()
 END
 chmod 755 "$build/usr/bin/$name"
 
@@ -47,6 +51,8 @@ Architecture: all
 Maintainer: tomswift98 <tomswift98@users.noreply.github.com>
 Installed-Size: $(du -ks "$build/usr" | cut -f1)
 Depends: python3 (>= 3.7), python3-tk
+Conflicts: python-notepad
+Replaces: python-notepad
 Recommends: cups-client, libpangocairo-1.0-0, tkdnd
 Section: editors
 Priority: optional
@@ -59,7 +65,7 @@ END
 cat > "$build/DEBIAN/postinst" <<END
 #!/bin/sh
 set -e
-if [ "\$1" = configure ]; then py3compile -p $name || true; fi
+if [ "\$1" = configure ]; then py3compile -p $name /usr/share/$name || true; fi
 END
 cat > "$build/DEBIAN/prerm" <<END
 #!/bin/sh

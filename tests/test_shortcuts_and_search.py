@@ -116,6 +116,28 @@ class SearchTest(EditorTest):
         self.click('Find Next')
         self.info.assert_called_once()
 
+    def test_replace_an_emoji_and_nothing_else(self):
+        car, wide = '\U0001f697', '\U0001d400'
+        for text, search, replacement in (('%s car 200\n%s fuel 60\n' % (car, car), car + ' ', 'Auto '),
+                                          ('%s%s\nab%sb' % (car, car, car), car, ''),
+                                          ('x%sy%s\nz' % (car, wide), wide, car + wide),
+                                          ('a%sb%sb' % (car, car), car + 'b', 'a')):
+            for match_case in (False, True):
+                with self.subTest(text, match_case=match_case):
+                    self.write(text)
+                    self.dialog('<Control-h>', entry_find=search, entry_replace=replacement, match_case=match_case)
+                    self.click('Replace All')
+                    self.assertEqual(self.contents(), text.replace(search, replacement))
+                    self.text.edit_undo()
+                    self.assertEqual(self.contents(), text)
+
+    def test_find_selects_a_whole_emoji(self):
+        for up in (False, True):
+            self.write('a\U0001f697b', cursor='end' if up else '1.0')
+            self.dialog('<Control-f>', entry_find='\U0001f697', direction_up=up)
+            self.click('Find Next')
+            self.assertEqual(self.text.get('sel.first', 'sel.last'), '\U0001f697')
+
     def test_find_survives_emoji(self):
         # Tk's own case-insensitive search crashes the whole program here
         for up in (False, True):

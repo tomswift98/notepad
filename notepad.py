@@ -51,6 +51,7 @@ class Interface(Frame):
         self.page_setup = printing.PageSetup(system_language())
 
         self.last_folder = None  # for the Open and Save As windows on Linux
+        self.zero_sign_added = False  # since the file was opened or saved, see note_zero_sign
 
         self.load_settings()
 
@@ -358,7 +359,8 @@ class Interface(Frame):
 
         self.master.bind_class('Text', '<F5>', self.time_date)
         self.master.bind_class('Text', '<F3>', self.find_next)
-        for event in ('<Any-KeyPress>', '<ButtonRelease-1>', '<B1-Motion>', '<<Selection>>', '<<Undo>>', '<<Redo>>',
+        self.text_area.bind('<Any-KeyPress>', self.on_key)
+        for event in ('<ButtonRelease-1>', '<B1-Motion>', '<<Selection>>', '<<Undo>>', '<<Redo>>',
                       '<<Cut>>', '<Configure>'):
             self.text_area.bind(event, self.refresh)
         self.text_area.bind('<Button-1>', self.on_click)
@@ -369,6 +371,7 @@ class Interface(Frame):
             self.text_area.bind('<Control-Button-1>', self.show_context_menu)
         # not on the text area itself, where it would run for Ctrl+Y as well
         self.master.bind_class('Text', '<<Paste>>', self.on_paste)
+        self.master.bind_class('Text', '<<PasteSelection>>', self.on_middle_click)
 
     def bind_shortcut(self, sequence, command):
         def run(event):
@@ -396,7 +399,7 @@ class Interface(Frame):
         self.word_wrap.set(settings.flag(values, 'word_wrap'))
         self.__show_status_bar.set(settings.flag(values, 'status_bar'))
 
-        size = settings.number(values, 'font_size', 1, 1000)
+        size = settings.number(values, 'font_size', 1, fontpicker.LARGEST_SIZE)
         if size:
             self.fnt = font.Font(family=settings.text(values, 'font_family') or self.fnt.cget('family'),
                                  size=int(size),
@@ -417,7 +420,7 @@ class Interface(Frame):
         self.window_size = {name: settings.number(values, 'window_' + name, -100000, 100000)
                             for name in ('width', 'height', 'x', 'y')}
 
-        self.last_folder = settings.text(values, 'last_folder')
+        self.last_folder = settings.folder(values, 'last_folder')
 
     def remember_folder(self, path):
         """Note where a file was opened or saved. Only Linux needs it, the others keep track by themselves."""
@@ -559,15 +562,44 @@ class Interface(Frame):
     def on_paste(self, _):
         """Paste over the selection. On Linux, Tk would keep the selected text."""
         try:
-            self.insert_text(self.clipboard_get().replace('\r\n', '\n').replace('\r', '\n'))
+            self.insert_text(self.clipboard_get())
         except TclError:
             log.info('nothing to paste')
         return 'break'
 
-    def insert_text(self, text):
+    def on_middle_click(self, event):
+        """Paste what is selected in any program, as on every Linux desktop. The selection stays."""
+        try:
+            # from Tk, where dragging with this button scrolls
+            if self.tk.getboolean(self.tk.globalgetvar('::tk::Priv(mouseMoved)')):
+                return 'break'
+        except TclError:
+            pass  # it has not moved yet
+        try:
+            text = self.selection_get()
+        except TclError:
+            log.info('nothing to paste')
+            return 'break'
+        self.text_area.focus()
+        self.text_area.mark_set(INSERT, '@%d,%d' % (event.x, event.y))
+        self.insert_text(text, keep_selection=True)
+        return 'break'
+
+    def on_key(self, event):
+        self.note_zero_sign(event.char)
+        self.refresh()
+
+    def note_zero_sign(self, text):
+        """Remember that the sign for a zero byte was typed or pasted, so that saving asks what is meant."""
+        if ZERO_SIGN and ZERO_SIGN in text:
+            self.zero_sign_added = True
+
+    def insert_text(self, text, keep_selection=False):
         """Insert text at the cursor, in place of the selection, as a single undo step."""
+        text = textfile.split_line_ending(text)[0]
+        self.note_zero_sign(text)
         self.begin_undo_step()
-        if self.text_area.tag_ranges('sel'):
+        if self.text_area.tag_ranges('sel') and not keep_selection:
             self.text_area.delete(SEL_FIRST, SEL_LAST)
         self.text_area.insert(INSERT, text)
         self.end_undo_step()
@@ -648,14 +680,15 @@ class Interface(Frame):
         self.text_area.insert(start_index, text)
 
     def load_text(self, text):
-        """Replace the whole document, so that undo cannot go back past this point."""
+        """Replace the whole document, so that undo cannot go back past this point. Return what is there now."""
         self.clear_text()
         self.write_text(text)
         self.text_area.edit_reset()
         self.text_area.mark_set(INSERT, '1.0')
         self.text_area.see(INSERT)
-        self.mark_saved()
+        shown = self.mark_saved()
         self.refresh()
+        return shown
 
     def add_log_entry(self):
         """Start a new entry at the end of a .LOG file."""
@@ -666,7 +699,11 @@ class Interface(Frame):
         self.insert_text('\n')
 
     def mark_saved(self):
-        self.last_hash = get_signature(self.get_text())
+        """Remember the text as it is now, and return it."""
+        text = self.get_text()
+        self.last_hash = get_signature(text)
+        self.zero_sign_added = False
+        return text
 
     def find_next(self, *_):
         """Repeat the last search, or ask for one."""
@@ -720,7 +757,15 @@ class Interface(Frame):
         start = self.search(index, END)
         if not start:
             return None
-        return start, self.text_area.index('%s+%dc' % (start, self.match_length.get()))
+        return start, self.match_end(start)
+
+    def match_end(self, start):
+        """Return where a match ends that search has just found.
+
+        Tk 8.6 counts an emoji as two columns, also in match_length, but as one character. So start+2c would take
+        the character after an emoji too. A match never goes on in the next line."""
+        line, column = str(start).split('.')
+        return self.text_area.index('%s.%d' % (line, int(column) + self.match_length.get()))
 
     def search_backwards(self):
         """Return the start and end of the last match that ends before the selection, or None."""
@@ -730,7 +775,7 @@ class Interface(Frame):
             start = self.search(start, '1.0', backwards=True)
             if not start:
                 return None
-            end = self.text_area.index('%s+%dc' % (start, self.match_length.get()))
+            end = self.match_end(start)
             if self.text_area.compare(end, '<=', limit):
                 return start, end
 
@@ -767,6 +812,7 @@ class Interface(Frame):
 
     def replace_range(self, start, end, replacement):
         """Swap the text between two positions. Return where the new text ends."""
+        self.note_zero_sign(replacement)
         self.text_area.mark_set('replaced', end)  # moves along to the end of the inserted text
         self.text_area.insert(end, replacement)
         self.text_area.delete(start, end)
@@ -1210,7 +1256,7 @@ class PrintWindow(Dialog):
         self.update_idletasks()
         try:
             if path:
-                drawn = printing.write_pdf(path, *details)
+                drawn = printing.print_to_file(path, *details)
             else:
                 drawn = printing.print_text(self.printers[selection[0]], int(copies), *details)
         except (printing.PrintError, OSError) as error:
@@ -1276,7 +1322,7 @@ def open_path(path, encoding=None):
     try:
         text, zero_sign = textfile.hide_zeros(file_text)
     except UnicodeError as error:
-        messagebox.showerror('Notepad', 'Unable to open this file:\n' + path + '\n\n' + str(error))
+        unable_to_open(path, error, data)
         return False
 
     FILE = path
@@ -1287,15 +1333,14 @@ def open_path(path, encoding=None):
     MIXED_LINES = textfile.mixed_lines(text)
     ON_DISK = get_digest(data)
     text, LINE_ENDING = textfile.split_line_ending(text)
-    notepad.load_text(text)
-    if notepad.get_text() != text:  # not known to happen, but saving would then damage the file
+    if notepad.load_text(text) != text:  # not known to happen, but saving would then damage the file
         new_file()
         messagebox.showerror('Notepad', 'This file cannot be shown exactly, so it was not opened:\n' + path)
         return False
     notepad.set_title(os.path.basename(FILE))
     log.info(FILE + " opened")
 
-    copy = safefile.interrupted_save(path, data, os.path.dirname(settings.PATH))
+    copy = find_old_contents(path, data)
     if copy:
         messagebox.showwarning('Notepad', '%s\n\nNotepad stopped while it was saving this file, so part of it may be '
                                'missing. What was in it before is in:\n%s\n\nIf the file is fine, delete that copy. '
@@ -1309,6 +1354,7 @@ def open_path(path, encoding=None):
 
 def read_file(path, encoding=None):
     """Return the text, encoding and bytes of a file, or None after telling the user what is wrong."""
+    data = None
     try:
         log.info("attempting to open file " + path)
         safefile.check_kind(path)
@@ -1316,9 +1362,25 @@ def read_file(path, encoding=None):
             data = f.read()
         return textfile.decode(data, encoding) + (data,)
     except (OSError, UnicodeError) as error:
-        log.error('unable to open %s: %s', path, error)
-        messagebox.showerror('Notepad', 'Unable to open this file:\n' + path + '\n\n' + str(error))
-        return None
+        unable_to_open(path, error, data)
+    except (MemoryError, OverflowError):
+        unable_to_open(path, 'This file is too large for Notepad.')
+    return None
+
+
+def unable_to_open(path, reason, data=None):
+    """Tell the user why a file cannot be opened. If it could be read, a save that was cut short can be to blame."""
+    log.error('unable to open %s: %s', path, reason)
+    message = 'Unable to open this file:\n%s\n\n%s' % (path, reason)
+    copy = find_old_contents(path, data) if data is not None else None
+    if copy:
+        message += ('\n\nNotepad stopped while it was saving this file, so part of it may be missing. '
+                    'What was in it before is in:\n%s' % copy)
+    messagebox.showerror('Notepad', message)
+
+
+def find_old_contents(path, data):
+    return safefile.interrupted_save(path, data, os.path.dirname(settings.PATH))
 
 
 def command_line_path(words):
@@ -1370,7 +1432,7 @@ def open_from_command_line(words):
                                        'Do you want to create a new file?' % path, icon='warning')
     if answer:
         try:
-            open(path, 'xb').close()
+            safefile.create(safefile.follow_links(path), b'')
         except OSError as error:
             messagebox.showerror('Notepad', 'Unable to create this file:\n' + path + '\n\n' + str(error))
         else:
@@ -1440,8 +1502,6 @@ def write_file(path, encoding):
     """Return whether the file was written."""
     global LINE_ENDING, MIXED_LINES, ZERO_COUNT, ON_DISK
 
-    if not confirm_overwrite(path):
-        return False
     try:
         text = notepad.get_text()
         text = MIXED_LINES.restore(text) if MIXED_LINES else text.replace('\n', LINE_ENDING)
@@ -1450,10 +1510,10 @@ def write_file(path, encoding):
             # it can have only one kind left, and not the one it had most
             mixed_lines, line_ending = textfile.mixed_lines(text), textfile.split_line_ending(text)[1]
         zero_count = text.count(ZERO_SIGN) if ZERO_SIGN else 0
-        if zero_count > ZERO_COUNT and not messagebox.askokcancel(
-                'Notepad', '%s\n\nThis file has zero bytes, which are shown as %s. There are now more of these signs '
-                'than before. If you go on, each of them is saved as a zero byte.' % (path, ZERO_SIGN),
-                icon='warning'):
+        added = zero_count > ZERO_COUNT or zero_count and notepad.zero_sign_added
+        if added and not messagebox.askokcancel(
+                'Notepad', '%s\n\nThis file has zero bytes, which are shown as %s. You have added this sign to the '
+                'text. If you go on, each of them is saved as a zero byte.' % (path, ZERO_SIGN), icon='warning'):
             return False
         if ZERO_SIGN:
             text = text.replace(ZERO_SIGN, '\0')
@@ -1463,9 +1523,11 @@ def write_file(path, encoding):
             if not messagebox.askokcancel('Notepad', '%s\n\nSome characters in this text do not exist in the %s '
                                           'encoding. If you go on, they are saved as question marks.\n\nTo keep them, '
                                           'click Cancel, then use Save As and choose Unicode or UTF-8.'
-                                          % (path, encoding), icon='warning'):
+                                          % (path, textfile.choice_for(encoding)), icon='warning'):
                 return False
             data = textfile.encode(text, encoding, 'replace')
+        if not confirm_overwrite(path):  # last, because the questions above can stay open for a long time
+            return False
         safefile.write(path, data, os.path.dirname(settings.PATH))
     except (OSError, UnicodeError) as error:
         log.error('unable to save %s: %s', path, error)

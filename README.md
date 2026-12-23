@@ -10,7 +10,7 @@ Get the latest version from the [Releases page](https://github.com/tomswift98/no
 
 | System | File | Install |
 | --- | --- | --- |
-| Debian, Ubuntu, Mint, MX Linux | `python-notepad_*_all.deb` | See below, or `sudo apt install ./python-notepad_*_all.deb` |
+| Debian, Ubuntu, Mint, MX Linux | `notepad.old_*_all.deb` | See below, or `sudo apt install ./notepad.old_*_all.deb` |
 | Other Linux | `Notepad-*-linux-x86_64.tar.gz` | Extract and run `notepad` |
 | Windows | `Notepad-*-windows.zip` | Extract and run `notepad.exe` |
 | Mac | `Notepad-*-mac.zip` | Extract and move `Notepad` to Applications |
@@ -20,13 +20,17 @@ The programs are not signed. Windows may ask for confirmation: choose More info,
 ### Install and update with apt
 On Debian 12, Ubuntu 22.04, Mint 21, MX Linux 23, or anything newer:
 ```bash
-sudo curl -fLo /etc/apt/sources.list.d/python-notepad.sources https://github.com/tomswift98/notepad/releases/latest/download/python-notepad.sources
+sudo curl -fLo /etc/apt/sources.list.d/notepad.old.sources https://github.com/tomswift98/notepad/releases/latest/download/notepad.old.sources
 sudo apt update
-sudo apt install python-notepad
+sudo apt install notepad.old
 ```
-New versions then arrive with the other updates of the system. To stop that, delete `/etc/apt/sources.list.d/python-notepad.sources`.
+Notepad is then in the menu, and `notepad.old file.txt` opens a file from a terminal. The name is short for the Notepad from before. Some versions of Wine already have a command called `notepad`.
 
-`Packages`, `InRelease` and `python-notepad.sources` on the Releases page are for apt. There is no need to download them by hand.
+Up to version 1.1, the package and its command were called `python-notepad`. Installing `notepad.old` replaces it and keeps your settings.
+
+New versions arrive with the other updates of the system. To stop that, delete `/etc/apt/sources.list.d/notepad.old.sources`.
+
+`Packages`, `InRelease` and `notepad.old.sources` on the Releases page are for apt. There is no need to download them by hand.
 
 ## Running from source
 Requires Python 3 and Tkinter.
@@ -52,7 +56,7 @@ Push a tag, and GitHub builds the programs and publishes them if the tests pass.
 git tag v1.0
 git push origin v1.0
 ```
-The release is also the source for apt, which has to be signed. The private key is in the secret `APT_SIGNING_KEY`, under Settings, Secrets and variables, Actions. Keep a copy of it somewhere safe: with a different key, everyone who installed Notepad with apt has to download `python-notepad.sources` again.
+The release is also the source for apt, which has to be signed. The private key is in the secret `APT_SIGNING_KEY`, under Settings, Secrets and variables, Actions. Keep a copy of it somewhere safe: with a different key, everyone who installed Notepad with apt has to download `notepad.old.sources` again.
 
 To make a key:
 ```bash
@@ -99,6 +103,7 @@ Paste everything in `notepad-signing-key.asc` into the secret.
 | --- | --- |
 | [tkfontchooser.py](tkfontchooser.py), [fontpicker.py](fontpicker.py) | [GPL v3](LICENSE-GPL-3.0) or later |
 | [tkinterdnd2 and tkdnd](packaging/LICENSE-tkdnd), included in the downloads for drag and drop | MIT and Tcl license |
+| [Python, Tcl/Tk and other libraries](packaging/LICENSE-libraries), included in the downloads other than the .deb | their own, all free to pass on |
 | [notepad.py](notepad.py), [look.py](look.py), [filewindow.py](filewindow.py), [printing.py](printing.py), [safefile.py](safefile.py), [settings.py](settings.py), [textfile.py](textfile.py) and [tests](tests) | [GLWT](LICENSE), or GPL v3 or later. |
 
 The Font dialog is based on j4321's GPL code and the editor imports it, so the complete program is distributed under GPL v3 or later. If you only want the editor code, without the Font dialog, take it under GLWT.

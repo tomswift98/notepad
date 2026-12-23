@@ -433,7 +433,7 @@ class FontTest(EditorTest):
             self.assertEqual(font['size'], size)
 
     def test_bad_size_is_refused(self):
-        for size in ('', '0'):
+        for size in ('', '0', '1001', '4872'):
             self.font_info.reset_mock()
             self.assertFalse(self.choose(lambda dialog: (self.type_size(dialog, size), dialog.ok())))
             self.font_info.assert_called_once()
@@ -466,6 +466,16 @@ class FontTest(EditorTest):
             self.settle()
             self.assertEqual((dialog.winfo_width(), dialog.winfo_height()), size)
         self.choose(action)
+
+    def test_sample_ignores_an_enormous_size(self):
+        # on Linux, Tk ends the whole program for one
+        def action(dialog):
+            self.type_size(dialog, '48')
+            dialog.entry_size.insert('end', '72')
+            sizes.append(dialog.preview_font.cget('size'))
+        sizes = []
+        self.choose(action)
+        self.assertLess(sizes[0], 1001)
 
     def test_arrow_keys_stop_at_the_ends(self):
         def action(dialog):

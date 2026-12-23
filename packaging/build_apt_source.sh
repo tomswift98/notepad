@@ -2,14 +2,14 @@
 # Turn a folder with the .deb into a source for apt, by adding three files to it:
 #   Packages                  what is in the .deb
 #   InRelease                 the checksum of Packages, signed
-#   python-notepad.sources    what a computer needs to use the source, with the public key
+#   notepad.old.sources       what a computer needs to use the source, with the public key
 # On the Releases page, they let apt install Notepad and keep it up to date.
 # Usage: APT_SIGNING_KEY="$(cat private-key.asc)" packaging/build_apt_source.sh FOLDER [ADDRESS]
 set -eu
 
 folder=${1:?give the folder with the .deb}
 address=${2:-https://github.com/tomswift98/notepad/releases/latest/download/}
-name=python-notepad
+name=notepad.old
 
 if [ -z "${APT_SIGNING_KEY:-}" ]; then
     echo "The secret APT_SIGNING_KEY is missing. Without it, apt would stop updating Notepad." >&2

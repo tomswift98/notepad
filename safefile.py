@@ -9,6 +9,7 @@ import glob
 import hashlib
 import logging as log
 import os
+import re
 import stat
 import struct
 import sys
@@ -31,8 +32,7 @@ def write(path, data, spare_folder):
 
     Links, the owner, permissions and other properties stay. The spare folder is where a safety copy
     goes if there is no room for it beside the file."""
-    if os.name != 'nt':
-        path = os.path.realpath(path)  # a link stays a link
+    path = follow_links(path)  # a link stays a link
     if not os.path.exists(path):
         create(path, data)
         return
@@ -48,10 +48,20 @@ def write(path, data, spare_folder):
         overwrite(path, data, spare_folder)
 
 
+def follow_links(path):
+    """Return where a link leads, also if there is nothing there yet. Windows sees to that itself."""
+    return path if os.name == 'nt' else os.path.realpath(path)
+
+
+# These messages of the Linux kernel look like files, but reading them waits for the next one, forever
+ENDLESS = re.compile('/proc/kmsg|/sys/kernel/(debug/)?tracing/.*trace_pipe(_raw)?')
+
+
 def check_kind(path):
     """Raise OSError for a pipe or a device. Reading one can wait forever, and writing to one can do anything."""
     kind = os.stat(path).st_mode
-    if not stat.S_ISREG(kind) and not stat.S_ISDIR(kind):  # the system has its own words for a folder
+    if (not stat.S_ISREG(kind) and not stat.S_ISDIR(kind)  # the system has its own words for a folder
+            or ENDLESS.fullmatch(follow_links(path))):
         raise OSError('This is not a file that can be opened or saved.')
 
 
@@ -114,7 +124,8 @@ def replace(path, data):
         os.replace(new_path, path)
     except OSError as error:
         remove(new_path)
-        if error.errno in (errno.ENOSPC, errno.EDQUOT, errno.EFBIG, errno.EIO):
+        full = error.errno in (errno.ENOSPC, errno.EDQUOT)
+        if full and len(data) > os.path.getsize(path) or error.errno in (errno.EFBIG, errno.EIO):
             raise  # it would not fit the other way either
         log.info('unable to replace %s: %s', path, error)
         return False
@@ -202,8 +213,7 @@ def copy_places(path, spare_folder):
 def interrupted_save(path, data, spare_folder):
     """Return the newest safety copy that is left of a file with this data, or None. There only is one if Notepad
     ended while it was saving. A copy of the same data is not needed, so it is deleted."""
-    if os.name != 'nt':
-        path = os.path.realpath(path)
+    path = follow_links(path)
     found = []
     try:
         for place, prefix in copy_places(path, spare_folder):
@@ -234,16 +244,44 @@ def safety_copy(path, data, spare_folder):
     for place, prefix in copy_places(path, spare_folder):
         copy = None
         try:
-            os.makedirs(place, exist_ok=True)
-            handle, copy = tempfile.mkstemp(prefix=prefix, suffix=COPY, dir=place)
+            make_folder(place)
+            handle, copy = tempfile.mkstemp(prefix=prefix, suffix='.tmp', dir=place)
             with open(handle, 'wb') as f:
                 write_all(f, data)
-            return copy
+            # Only a complete copy gets the name that interrupted_save looks for
+            complete = copy[:-len('.tmp')] + COPY
+            os.rename(copy, complete)
+            sync_folder(place)
+            return complete
         except OSError as error:
             if copy:
                 remove(copy)
             problem = error
     raise problem
+
+
+def make_folder(folder):
+    """Make a folder, and those above it. With sudo, they belong to whoever has the folder they are in."""
+    missing = []
+    while not os.path.isdir(folder):
+        missing.append(folder)
+        above = os.path.dirname(folder)
+        if above == folder:
+            break
+        folder = above
+    for name in reversed(missing):
+        os.makedirs(name, exist_ok=True)
+        inherit_owner(name)
+
+
+def inherit_owner(path):
+    """As root, give something new to the owner of the folder it is in."""
+    if hasattr(os, 'geteuid') and os.geteuid() == 0:
+        above = os.stat(os.path.dirname(path))
+        try:
+            os.chown(path, above.st_uid, above.st_gid, follow_symlinks=False)
+        except OSError as error:
+            log.info('unable to change the owner of %s: %s', path, error)  # say, a disk without owners
 
 
 def write_into(path, data):

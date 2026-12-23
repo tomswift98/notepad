@@ -181,8 +181,12 @@ def space_out_menu(menu, gap):
     """On Linux, leave the space around the labels that Windows does. The gap is an empty image."""
     # A dividing line is as tall as the font of the whole menu, twice as tall as on Windows. So that
     # one gets a tiny font, and every label its own.
-    menu.divider_font = divider_font(menu)  # Tk forgets it when nothing refers to it
-    menu.config(font=menu.divider_font)
+    window = menu.nametowidget('.')
+    if not hasattr(window, 'menu_fonts'):
+        # Measuring is slow, so all menus share them. Tk forgets them when nothing refers to them.
+        window.menu_fonts = divider_font(menu), font.Font(menu, size=-1)
+    divider, edge = window.menu_fonts
+    menu.config(font=divider)
     entries = range(menu.index('end') + 1)
     has_check_mark = any(menu.type(i) == 'checkbutton' for i in entries)  # then Tk leaves space on the left
     for i in entries:
@@ -196,9 +200,8 @@ def space_out_menu(menu, gap):
             menu.entryconfig(i, accelerator=shortcut + '    ')
 
     # Keep the first and last label off the border, with entries that are almost flat and cannot be chosen
-    menu.edge_font = font.Font(menu, size=-1)
     for position in (0, 'end'):
-        options = {'state': 'disabled', 'font': menu.edge_font, 'image': gap}
+        options = {'state': 'disabled', 'font': edge, 'image': gap}
         if position == 0:
             menu.insert_command(0, **options)
         else:
