@@ -241,6 +241,7 @@ class SafeFileTest(EditorTest):
                 safefile.write(link, b'new', self.spare)
                 self.assertTrue(os.path.islink(link))
                 self.assertEqual((self.read(path), stat.S_IMODE(os.stat(path).st_mode)), (b'new', 0o640))
+                os.unlink(link)  # only Linux swaps, so elsewhere both rounds use the same name
 
     @unittest.skipUnless(LINUX, 'files are only swapped on Linux')
     def test_a_second_name_stays(self):

@@ -294,8 +294,10 @@ class LayoutTest(EditorTest):
     """Find, Replace and Go To are laid out in the units of Windows, which have to fit every font."""
 
     def test_nothing_is_cut_off(self):
-        for size in (8, 9, 10, 14):
-            app.font.nametofont('TkDefaultFont', self.window).config(size=size)
+        default = app.font.nametofont('TkDefaultFont', self.window)
+        # A Mac always uses 13 for its windows. Its round buttons do not shrink with smaller letters.
+        for size in (default.cget('size'), 9, 10, 14) + (() if app.notepad.is_mac else (8,)):
+            default.config(size=size)
             for show in (app.notepad.show_find, app.notepad.show_find_replace, app.notepad.show_goto):
                 show()
                 dialog = app.notepad.dialog
@@ -307,7 +309,7 @@ class LayoutTest(EditorTest):
                         if widget.winfo_class() in ('Label', 'Checkbutton', 'Radiobutton'):
                             self.assertLessEqual(widget.winfo_reqwidth(), widget.winfo_width())
                         elif widget.winfo_class() == 'TButton':
-                            text = app.font.nametofont('TkDefaultFont', self.window).measure(widget.cget('text'))
+                            text = default.measure(widget.cget('text'))
                             self.assertLess(text + 6, widget.winfo_width())
 
     def test_buttons_line_up(self):
