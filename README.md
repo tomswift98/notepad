@@ -24,13 +24,7 @@ sudo curl -fLo /etc/apt/sources.list.d/notepad.old.sources https://github.com/to
 sudo apt update
 sudo apt install notepad.old
 ```
-Notepad is then in the menu, and `notepad.old file.txt` opens a file from a terminal. The name is short for the Notepad from before. Some versions of Wine already have a command called `notepad`.
-
-Up to version 1.1, the package and its command were called `python-notepad`. Installing `notepad.old` replaces it and keeps your settings.
-
-New versions arrive with the other updates of the system. To stop that, delete `/etc/apt/sources.list.d/notepad.old.sources`.
-
-`Packages`, `InRelease` and `notepad.old.sources` on the Releases page are for apt. There is no need to download them by hand.
+Notepad is then in the menu, and `notepad.old file.txt` opens a file from a terminal.
 
 ## Running from source
 Requires Python 3 and Tkinter.
@@ -41,7 +35,7 @@ python notepad.py /p file.txt
 ``` 
 The last one prints the file on the default printer without opening a window.
 
-To open files by dropping them on the window, install `tkdnd` from your Linux system, or run `pip install tkinterdnd2`. Everything else works without it. The downloads above include it, except the `.deb`, which recommends it.
+To open files by dropping them on the window, install `tkdnd` from your Linux system, or run `pip install tkinterdnd2`.
 
 ## Contributing
 Users are encouraged to open any issues found with the program.
@@ -49,22 +43,6 @@ Users are encouraged to open any issues found with the program.
 Pull requests are welcome to fix issues, or to add new features.
 
 New features are welcome if they are present in a version of Microsoft Notepad, and are implemented in the same way. 
-
-## Releasing
-Push a tag, and GitHub builds the programs and publishes them if the tests pass.
-```bash
-git tag v1.0
-git push origin v1.0
-```
-The release is also the source for apt, which has to be signed. The private key is in the secret `APT_SIGNING_KEY`, under Settings, Secrets and variables, Actions. Keep a copy of it somewhere safe: with a different key, everyone who installed Notepad with apt has to download `notepad.old.sources` again.
-
-To make a key:
-```bash
-export GNUPGHOME="$(mktemp -d)"
-gpg --batch --passphrase '' --quick-generate-key 'Notepad releases' ed25519 sign never
-(umask 077; gpg --armor --export-secret-keys > ~/notepad-signing-key.asc)
-```
-Paste everything in `notepad-signing-key.asc` into the secret.
 
 ## Files
 [notepad.py](notepad.py) - Main program, execute this to start
