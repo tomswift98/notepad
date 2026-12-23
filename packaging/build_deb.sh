@@ -1,11 +1,11 @@
 #!/bin/sh
-# Build dist/python-notepad_VERSION_all.deb, for Debian, Ubuntu, Mint and MX Linux.
+# Build dist/notepad.old_VERSION_all.deb, for Debian, Ubuntu, Mint and MX Linux.
 # Usage: packaging/build_deb.sh VERSION
 set -eu
 
 version=${1:?give a version, such as 1.0}
 cd "$(dirname "$0")/.."
-name=python-notepad
+name=notepad.old  # was python-notepad until 1.1, which it replaces
 build=$(mktemp -d)
 trap 'rm -rf "$build"' EXIT
 chmod 755 "$build"
@@ -47,6 +47,8 @@ Architecture: all
 Maintainer: tomswift98 <tomswift98@users.noreply.github.com>
 Installed-Size: $(du -ks "$build/usr" | cut -f1)
 Depends: python3 (>= 3.7), python3-tk
+Conflicts: python-notepad
+Replaces: python-notepad
 Recommends: cups-client, libpangocairo-1.0-0, tkdnd
 Section: editors
 Priority: optional
