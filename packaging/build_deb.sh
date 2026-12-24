@@ -11,8 +11,8 @@ trap 'rm -rf "$build"' EXIT
 chmod 755 "$build"
 
 install -d "$build/DEBIAN" "$build/usr/bin"
-install -Dm644 -t "$build/usr/share/$name" notepad.py look.py filewindow.py printing.py safefile.py settings.py textfile.py fontpicker.py \
-    tkfontchooser.py
+install -Dm644 -t "$build/usr/share/$name" notepad.py look.py filewindow.py printing.py safefile.py settings.py textfile.py mdview.py \
+    fontpicker.py tkfontchooser.py
 install -Dm644 -t "$build/usr/share/$name/images" images/notepad-icon.png images/notepad-icon-48.png \
     images/message-info.png images/message-warning.png images/message-error.png images/file-icons.png
 install -Dm644 images/notepad-icon.png "$build/usr/share/icons/hicolor/256x256/apps/$name.png"
@@ -38,7 +38,7 @@ install -d "$build/usr/share/doc/$name"
     echo
     echo "tkfontchooser.py is Copyright 2016-2017 Juliette Monsel."
     echo
-    echo "notepad.py, look.py, filewindow.py, printing.py, safefile.py, settings.py and textfile.py are also available under this license:"
+    echo "notepad.py, look.py, filewindow.py, printing.py, safefile.py, settings.py, textfile.py and mdview.py are also available under this license:"
     echo
     cat LICENSE
 } > "$build/usr/share/doc/$name/copyright"

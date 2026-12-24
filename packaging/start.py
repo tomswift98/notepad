@@ -46,6 +46,8 @@ def self_test():
             for name in ('information', 'warning', 'error'):
                 if window.tk.call('::tk::icons::' + name, 'cget', '-data'):
                     raise RuntimeError('the icons for message boxes are missing')
+        editor.show_markdown()
+        window.update()
         if sys.platform == 'darwin' and printing.pdf_class() is not printing.CoreTextPdf:
             raise RuntimeError('unable to print in the chosen font')
         pdf = os.path.join(folder, 'test.pdf')
