@@ -5,6 +5,7 @@ on:
     branches: [master]
   pull_request:
   workflow_call:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -14,7 +15,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        # GitHub has few Macs, and a release has to wait for one. So leave them out after a merge, because the pull
+        # request had one. To test master on a Mac anyway, use Run workflow on the Tests page.
+        os: ${{ fromJSON(github.event_name == 'push' && github.ref == 'refs/heads/master'
+          && '["ubuntu-latest", "windows-latest"]' || '["ubuntu-latest", "windows-latest", "macos-latest"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
