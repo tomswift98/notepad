@@ -53,7 +53,7 @@ class EditorTest(unittest.TestCase):
         app.FILE = ''
         app.LINE_ENDING = os.linesep
         app.MIXED_LINES = app.ZERO_SIGN = app.ON_DISK = None
-        app.ZERO_COUNT = 0
+        app.ZERO_COUNT = app.IN_USE = 0
         app.ENCODING = app.textfile.DEFAULT
         app.notepad = app.Interface(self.window)
         self.text = app.notepad.text_area

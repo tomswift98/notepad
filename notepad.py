@@ -7,24 +7,40 @@
 import logging as log
 import os
 import re
+import shutil
+import signal
 import sys
 import hashlib
 import locale
 import webbrowser
+from functools import wraps
 from urllib.parse import quote_plus
 from datetime import datetime
 from tkinter import Frame, Text, LabelFrame, Menu, Button, Checkbutton, Radiobutton, Label, Entry, font, \
     BooleanVar, IntVar, PhotoImage, TclError, Tk, HORIZONTAL, VERTICAL, WORD, SUNKEN, INSERT, NONE, END, \
-    Toplevel, messagebox, Spinbox, Listbox, StringVar, Canvas, SEL_FIRST, SEL_LAST, NORMAL, DISABLED
+    Toplevel, messagebox, READABLE, Spinbox, Listbox, StringVar, Canvas, SEL_FIRST, SEL_LAST, NORMAL, DISABLED
 from tkinter import ttk
 from tkinter.ttk import Combobox, Sizegrip
 import fontpicker
 import look
-from filewindow import askopenfilename, asksaveasfilename
+from filewindow import askopenfilename, asksaveasfilename, in_time
 import printing
 import safefile
 import settings
 import textfile
+
+
+def keeps_document(function):
+    """For what asks questions about the document. Until it is done, nothing else may put another one in its place."""
+    @wraps(function)
+    def run(*arguments, **options):
+        global IN_USE
+        IN_USE += 1
+        try:
+            return function(*arguments, **options)
+        finally:
+            IN_USE -= 1
+    return run
 
 
 class Interface(Frame):
@@ -142,8 +158,8 @@ class Interface(Frame):
         return True
 
     def on_drop(self, names):
-        if self.tk.call('grab', 'current'):
-            return 'refuse_drop'  # a question or the Save As window has to be answered first
+        if is_asking():
+            return 'refuse_drop'
         paths = [repair_name(path) for path in self.tk.splitlist(names)]
         # The other program waits until this returns, so any question has to come later
         self.after(1, lambda: open_documents(*paths))
@@ -222,19 +238,18 @@ class Interface(Frame):
     def __build_context_menu(self):
         # Built once and never destroyed. Tk keeps track of the open menu, and when that disappears
         # the menus at the top get stuck.
+        # It has no shortcuts, as in Notepad.
         menu = self.context_menu = Menu(self.master, tearoff=0)
-        menu.add_command(label='Undo', underline=2, accelerator=self.shortcut_label('Z'), command=self.undo)
+        menu.add_command(label='Undo', underline=2, command=self.undo)
         menu.add_separator()
-        menu.add_command(label='Cut', underline=2, accelerator=self.shortcut_label('X'), command=self.cut)
-        menu.add_command(label='Copy', underline=0, accelerator=self.shortcut_label('C'), command=self.copy)
-        menu.add_command(label='Paste', underline=0, accelerator=self.shortcut_label('V'), command=self.paste)
-        menu.add_command(label='Delete', underline=2, accelerator='Del', command=self.delete)
+        menu.add_command(label='Cut', underline=2, command=self.cut)
+        menu.add_command(label='Copy', underline=0, command=self.copy)
+        menu.add_command(label='Paste', underline=0, command=self.paste)
+        menu.add_command(label='Delete', underline=2, command=self.delete)
         menu.add_separator()
-        menu.add_command(label='Select All', underline=2, accelerator=self.shortcut_label('A'),
-                         command=self.select_all)
+        menu.add_command(label='Select All', underline=2, command=self.select_all)
         menu.add_separator()
-        menu.add_command(label='Search with Bing...', underline=0, accelerator=self.shortcut_label('B'),
-                         command=self.search_selected_text)
+        menu.add_command(label='Search with Bing...', underline=0, command=self.search_selected_text)
         if look.is_x11(self):
             look.space_out_menu(menu, self.menu_gap)
 
@@ -390,6 +405,38 @@ class Interface(Frame):
         # crontab -e, then throws the text away.
         self.after(1, self.quit_application)
 
+    def ask_before_logout(self):
+        """Do what Notepad does when the computer is about to log out or shut down."""
+        if os.name == 'nt':
+            # Windows tells Tk, which passes it on by this name. Windows then ends Notepad itself, or leaves it open
+            # if another program stops the logout.
+            self.master.protocol('WM_SAVE_YOURSELF', self.on_logout)
+        elif not self.is_mac:  # a Mac quits its programs the normal way
+            # Python only gets to see a signal once Tk has something to do, so let the signal wake it up
+            self.signals, writer = os.pipe()
+            os.set_blocking(writer, False)
+            self.tk.createfilehandler(self.signals, READABLE, self.on_signal)
+            signal.set_wakeup_fd(writer)
+            signal.signal(signal.SIGTERM, lambda *_: None)
+
+    def on_logout(self):
+        if not is_asking() and confirm_close():
+            self.save_settings()
+
+    def on_signal(self, *_):
+        # Other signals, such as Ctrl+C in a terminal, arrive here as well
+        if signal.SIGTERM in os.read(self.signals, 4096):
+            self.after(1, self.on_terminate)
+
+    def on_terminate(self):
+        if not is_asking():
+            self.quit_application()
+        elif not self.has_changed():
+            # There is nothing to lose, so end at once, as any program does
+            signal.signal(signal.SIGTERM, signal.SIG_DFL)
+            os.kill(os.getpid(), signal.SIGTERM)
+
+    @keeps_document
     def quit_application(self):
         if not confirm_close():
             return
@@ -1298,6 +1345,12 @@ class PrintWindow(Dialog):
         self.quit()
 
 
+def is_asking():
+    """Return whether a question or a window such as Save As has to be answered first."""
+    # The windows that belong to the system, such as all questions on a Mac, are not known to Tk
+    return IN_USE > 0 or bool(notepad.tk.call('grab', 'current'))
+
+
 def confirm_close():
     """Offer to save unsaved changes. Return True if it is safe to discard the current text."""
     if not notepad.has_changed():
@@ -1312,6 +1365,7 @@ def confirm_close():
     return True
 
 
+@keeps_document
 def open_file(*_):
     if not confirm_close():
         return
@@ -1331,9 +1385,17 @@ def open_file(*_):
 
 
 def open_documents(*paths):
-    """Open the first of the files dropped on the window, or handed over by a Mac. There is only one window."""
-    if paths and confirm_close():
-        open_path(paths[0])
+    """Open the first of the files dropped on the window, or handed over by a Mac. There is only one window.
+
+    Do nothing while a question is open. The answer could then save the wrong document."""
+    if paths and not is_asking():
+        open_document(paths[0])
+
+
+@keeps_document
+def open_document(path):
+    if confirm_close():
+        open_path(path)
 
 
 def open_path(path, encoding=None):
@@ -1447,6 +1509,7 @@ def print_from_command_line(words):
     return True
 
 
+@keeps_document
 def open_from_command_line(words):
     """Open the file named when starting Notepad. Return False to not start after all."""
     path = command_line_path(words)
@@ -1466,6 +1529,7 @@ def open_from_command_line(words):
     return answer is not None
 
 
+@keeps_document
 def new_file(*_):
     global FILE, LINE_ENDING, MIXED_LINES, ZERO_SIGN, ZERO_COUNT, ENCODING, ON_DISK
 
@@ -1481,6 +1545,7 @@ def new_file(*_):
     notepad.load_text('')
 
 
+@keeps_document
 def save_file_as():
     """Ask where to save. Return True only if the file was written."""
     global FILE, ENCODING
@@ -1517,6 +1582,7 @@ def ask_save_name():
     return path, ENCODING if chosen == current else chosen
 
 
+@keeps_document
 def save_file(*_):
     """Save to the current file, or ask for one. Return True only if the file was written."""
     if FILE:
@@ -1552,6 +1618,11 @@ def write_file(path, encoding):
                                           % (path, textfile.choice_for(encoding)), icon='warning'):
                 return False
             data = textfile.encode(text, encoding, 'replace')
+        try:
+            in_time(contact_drive, path)
+        except TimeoutError:
+            raise OSError('The drive does not answer.\n\nYour text is still here. Try again later, or use Save As to '
+                          'keep it somewhere else.')
         if not confirm_overwrite(path):  # last, because the questions above can stay open for a long time
             return False
         safefile.write(path, data, os.path.dirname(settings.PATH))
@@ -1570,6 +1641,17 @@ def write_file(path, encoding):
     notepad.mark_saved()
     notepad.refresh()
     return True
+
+
+def contact_drive(path):
+    """Return if the drive that a file is on answers. If it is a network drive that is gone, this can take forever.
+
+    Only ask, and write later. Otherwise a save that was given up could still go through when the drive is back."""
+    try:
+        # Unlike looking at the file, the system never answers this from what it remembers
+        shutil.disk_usage(os.path.dirname(safefile.follow_links(path)))
+    except OSError:
+        pass  # it does answer. Saving will say what is wrong.
 
 
 def confirm_overwrite(path):
@@ -1649,6 +1731,7 @@ ZERO_SIGN = None  # what is shown for zero bytes, if the current file has any
 ZERO_COUNT = 0  # how many of them there were when it was read or written
 ON_DISK = None  # digest of the current file as it was read or written
 ENCODING = textfile.DEFAULT  # one of textfile.CODECS, kept when saving
+IN_USE = 0  # how many functions with keeps_document are running
 notepad = None  # the running Interface, set by main()
 
 
@@ -1666,6 +1749,7 @@ def main():
         window.destroy()
         sys.exit(0 if printed else 1)
     notepad = Interface(window)
+    notepad.ask_before_logout()
     if words:
         window.update()  # show the window first, behind any question about the file
         if not open_from_command_line(words):
