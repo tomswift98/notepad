@@ -48,6 +48,8 @@ class Interface(Frame):
         self.search_up = False
         self.match_length = IntVar(self)
 
+        self.markdown = None  # the window of show_markdown
+
         self.page_setup = printing.PageSetup(system_language())
 
         self.last_folder = None  # for the Open and Save As windows on Linux
@@ -336,6 +338,7 @@ class Interface(Frame):
             'f': self.show_find,
             'g': self.show_goto,
             'h': self.show_find_replace,
+            'm': self.show_markdown,
             'n': new_file,
             'o': open_file,
             'p': self.show_print,
@@ -344,8 +347,9 @@ class Interface(Frame):
 
         if self.is_mac:
             modifier = 'Command'
-            del shortcuts['h']
+            del shortcuts['h'], shortcuts['m']
             self.bind_shortcut('<Command-H>', self.show_find_replace)
+            self.bind_shortcut('<Control-m>', self.show_markdown)  # Command+M minimizes a window
         else:
             modifier = 'Control'
             # Tk gives these keys Emacs meanings, such as deleting text. Notepad does nothing.
@@ -641,6 +645,28 @@ class Interface(Frame):
 
     def show_print(self, *_):
         self.show_dialog(PrintWindow)
+
+    def show_markdown(self, *_):
+        """Show the document as formatted Markdown in another window, or show it again there.
+
+        This is the only way to get there. No version of Notepad worth copying has it, so it is not in a menu."""
+        from mdview import MarkdownView  # only now, to start faster
+        if self.markdown is None or not self.markdown.winfo_exists():
+            window = Toplevel(self.master)
+            window.withdraw()
+            if os.name == 'nt':
+                window.wm_iconbitmap(os.path.join(look.IMAGES, 'notepad.ico'))
+            window.geometry('%dx%d' % (self.master.winfo_width(), self.master.winfo_height()))
+            window.bind('<Escape>', lambda _: window.destroy())
+            self.markdown = MarkdownView(window, look.scroll_bar)
+            self.markdown.pack(fill='both', expand=True)
+            look.place_over(window, self.master)
+            window.update_idletasks()
+        window = self.markdown.master
+        window.title((os.path.basename(FILE) or 'Untitled') + ' - Markdown')
+        self.markdown.show(self.get_text())
+        window.lift()
+        self.markdown.text.focus()
 
     def print_font(self):
         return printing.Font(self.fnt.actual('family'), abs(self.fnt.cget('size')),

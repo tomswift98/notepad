@@ -59,6 +59,8 @@ New features are welcome if they are present in a version of Microsoft Notepad, 
 
 [textfile.py](textfile.py) - Encodings and line endings
 
+[mdview.py](mdview.py) - A window that shows Markdown as formatted text. Also runs by itself: `python mdview.py file.md`
+
 [tkfontchooser.py](tkfontchooser.py) - Copy of j4321's [tkfontchooser](www.github.com/j4321/tkfontchooser/), made 4/11/2019, with small fixes since
 
 [fontpicker.py](fontpicker.py) - Modifications to [tkfontchooser](tkfontchooser.py) to make interface match Font dialog in Microsoft Notepad
@@ -82,6 +84,6 @@ New features are welcome if they are present in a version of Microsoft Notepad, 
 | [tkfontchooser.py](tkfontchooser.py), [fontpicker.py](fontpicker.py) | [GPL v3](LICENSE-GPL-3.0) or later |
 | [tkinterdnd2 and tkdnd](packaging/LICENSE-tkdnd), included in the downloads for drag and drop | MIT and Tcl license |
 | [Python, Tcl/Tk and other libraries](packaging/LICENSE-libraries), included in the downloads other than the .deb | their own, all free to pass on |
-| [notepad.py](notepad.py), [look.py](look.py), [filewindow.py](filewindow.py), [printing.py](printing.py), [safefile.py](safefile.py), [settings.py](settings.py), [textfile.py](textfile.py) and [tests](tests) | [GLWT](LICENSE), or GPL v3 or later. |
+| [notepad.py](notepad.py), [look.py](look.py), [filewindow.py](filewindow.py), [printing.py](printing.py), [safefile.py](safefile.py), [settings.py](settings.py), [textfile.py](textfile.py), [mdview.py](mdview.py) and [tests](tests) | [GLWT](LICENSE), or GPL v3 or later. |
 
 The Font dialog is based on j4321's GPL code and the editor imports it, so the complete program is distributed under GPL v3 or later. If you only want the editor code, without the Font dialog, take it under GLWT.
