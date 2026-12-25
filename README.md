@@ -59,8 +59,6 @@ New features are welcome if they are present in a version of Microsoft Notepad, 
 
 [textfile.py](textfile.py) - Encodings and line endings
 
-[mdview.py](mdview.py) - A window that shows Markdown as formatted text. Also runs by itself: `python mdview.py file.md`
-
 [tkfontchooser.py](tkfontchooser.py) - Copy of j4321's [tkfontchooser](www.github.com/j4321/tkfontchooser/), made 4/11/2019, with small fixes since
 
 [fontpicker.py](fontpicker.py) - Modifications to [tkfontchooser](tkfontchooser.py) to make interface match Font dialog in Microsoft Notepad
