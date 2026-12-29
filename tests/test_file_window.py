@@ -45,24 +45,24 @@ class FileWindowTest(EditorTest):
 
     def use(self, action, save=False, **options):
         """Open the window, do something in it, and return the path that was chosen, or ''."""
-        def run():
-            window = next(child for child in self.window.winfo_children()
-                          if isinstance(child, filewindow.FileWindow))
-            if window.grab_status() is None:
-                self.window.after(50, run)
-                return
-            self.settle()
-            try:
-                action(window)
-                self.window.update()
-            finally:
-                if window.winfo_exists():
-                    window.destroy()
-
-        self.window.after(50, run)
+        self.window.after(50, lambda: self.act(action))
         ask = filewindow.asksaveasfilename if save else filewindow.askopenfilename
         defaults = dict(parent=self.window, initialdir=self.documents, filetypes=TYPES, defaultextension='.txt')
         return ask(**dict(defaults, **options))
+
+    def act(self, action):
+        """Do something in the window as soon as it is there, then close it."""
+        window = next(child for child in self.window.winfo_children() if isinstance(child, filewindow.FileWindow))
+        if window.grab_status() is None:
+            self.window.after(50, lambda: self.act(action))
+            return
+        self.settle()
+        try:
+            action(window)
+            self.window.update()
+        finally:
+            if window.winfo_exists():
+                window.destroy()
 
     @staticmethod
     def names(window):
@@ -102,6 +102,26 @@ class FileWindowTest(EditorTest):
                 window.accept()
                 self.assertEqual(self.names(window)[1:], found)
         self.assertEqual(self.use(action), '')
+
+    def test_notepad_starts_with_all_files(self):
+        for name in ('a.txt', 'README', 'notes.md'):
+            self.document(name)
+
+        def look(window):
+            self.assertEqual(self.names(window), ['Letters', 'a.txt', 'notes.md', 'README'])
+            self.assertEqual(window.type_box.get(), 'All Files')
+            window.name.set('Makefile')
+            window.accept()
+
+        app.notepad.last_folder = self.documents
+        with mock.patch.object(app, 'askopenfilename', filewindow.askopenfilename), \
+                mock.patch.object(app, 'asksaveasfilename', filewindow.asksaveasfilename):
+            self.window.after(50, lambda: self.act(look))
+            self.assertEqual(app.ask_save_name()[0], os.path.join(self.documents, 'Makefile'))  # no .txt
+            self.document('Makefile.txt')
+            self.window.after(50, lambda: self.act(lambda window: (window.name.set('Makefile'), window.accept())))
+            app.open_file()
+        self.assertEqual(app.FILE, os.path.join(self.documents, 'Makefile.txt'))  # still found without typing .txt
 
     def test_labels(self):
         def labels(window):
@@ -402,7 +422,7 @@ class FileWindowTest(EditorTest):
         def save_as_unicode(window):
             self.assertEqual((window.name.get(), window.encoding_box.get()), ('a.txt', 'ANSI'))
             window.go(os.path.join(self.home, 'Desktop'))
-            window.name.set('b')
+            window.name.set('b.txt')
             window.encoding_box.set('Unicode')
             window.accept()
         self.write('hi')

@@ -34,6 +34,7 @@ Item = namedtuple('Item', 'name path is_folder icon')
 def askopenfilename(encodingvariable=None, **options):
     """Like the one of Tk. Return a path, or '' after Cancel. The window for Linux needs the parent option.
 
+    Only the one for Linux knows initialtype, the number of the file type to start with.
     The encoding is one more option for Linux. It is only set if the user chose one, rather than leave
     the one that was found."""
     if 'parent' not in options or not look.is_x11(options['parent']):
@@ -529,7 +530,7 @@ class FileWindow(Toplevel):
     details = False  # how the files were shown last, kept until Notepad closes
 
     def __init__(self, parent, save, title=None, initialdir=None, initialfile='', defaultextension='',
-                 filetypes=(('All Files', '*'),), encodingvariable=None):
+                 filetypes=(('All Files', '*'),), initialtype=0, encodingvariable=None):
         Toplevel.__init__(self, parent)
         self.withdraw()  # until it is complete and in its place
         self.title(title or ('Save As' if save else 'Open'))
@@ -552,13 +553,14 @@ class FileWindow(Toplevel):
         self.location = None
         self.history = []
         self.choices = []  # what the list at the top offers
-        self.patterns = self.file_types[0][1]
+        self.patterns = self.file_types[initialtype][1]
         self.chosen_file = None  # the file in the list that the name belongs to
         self.chosen_folder = None  # the folder in the list that the main button opens
         self.filling_in = False
 
         self.images = self.cut_icons()
         self.build()
+        self.type_box.current(initialtype)
         self.bind('<Return>', self.on_enter)
         self.bind('<KP_Enter>', self.on_enter)
         self.bind('<Escape>', lambda _: self.destroy())
@@ -668,7 +670,6 @@ class FileWindow(Toplevel):
         self.name_box.bind('<FocusIn>', lambda _: self.choose_folder(None))
         self.type_box = ttk.Combobox(self, state='readonly', values=[self.type_text(i)
                                                                      for i in range(len(self.file_types))])
-        self.type_box.current(0)
         self.type_box.bind('<<ComboboxSelected>>', self.on_type)
         rows = [('File name:', 5, self.name_box),
                 ('Save as type:' if self.save else 'Files of type:', 8 if self.save else 9, self.type_box)]

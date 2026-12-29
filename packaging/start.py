@@ -37,6 +37,10 @@ def self_test():
         if not notepad.open_path(path) or editor.get_text() != 'caf\u00e9 \u4e2d\n':
             raise RuntimeError('unable to read a file')
 
+        expected = os.environ.get('VERSION')
+        if expected and notepad.version() != expected:
+            raise RuntimeError('the version is %s, not %s' % (notepad.version(), expected))
+
         for show in (editor.show_find_replace, editor.show_page_setup, editor.show_print):
             show()
             window.update()

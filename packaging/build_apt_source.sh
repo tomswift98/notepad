@@ -7,6 +7,7 @@
 # Usage: APT_SIGNING_KEY="$(cat private-key.asc)" packaging/build_apt_source.sh FOLDER [ADDRESS]
 set -eu
 
+ours=$(cd "$(dirname "$0")" && pwd)/notepad.old.sources  # the .deb brings this one along
 folder=${1:?give the folder with the .deb}
 address=${2:-https://github.com/tomswift98/notepad/releases/latest/download/}
 name=notepad.old
@@ -48,3 +49,13 @@ END
     # inside this file, every line of the key starts with a space, and an empty one is a dot
     gpg --batch --armor --export-options export-minimal --export | sed 's/^$/./; s/^/ /'
 } > $name.sources
+
+# On the Releases page, it has to be the same as in the .deb. Otherwise those who have that one get no more updates.
+if [ -z "${2:-}" ]; then
+    fingerprint() { gpg --batch --with-colons "$@" | grep -m 1 ^fpr; }
+    if [ "$(fingerprint --list-keys)" != "$(sed -n 's/^ //p' "$ours" | sed 's/^\.$//' | fingerprint --show-keys)" ]; then
+        echo "APT_SIGNING_KEY is not the key in packaging/$name.sources." >&2
+        exit 1
+    fi
+    cp "$ours" $name.sources
+fi

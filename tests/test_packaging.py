@@ -29,6 +29,10 @@ class PackagingTest(unittest.TestCase):
         for name in self.images:
             self.assertIn("'%s'" % name, self.spec)
 
+    def test_the_packages_know_their_version(self):
+        self.assertIn('/VERSION"', self.deb)
+        self.assertIn("'VERSION'), '.')", self.spec)
+
     def test_the_downloads_have_every_license(self):
         licenses = [name for folder in ('', 'packaging') for name in os.listdir(os.path.join(REPO, folder))
                     if name.startswith('LICENSE')]

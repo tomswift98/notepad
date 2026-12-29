@@ -526,5 +526,27 @@ class StartTest(EditorTest):
         self.assertEqual(result.stderr, '')
 
 
+class AboutTest(EditorTest):
+    def test_about_shows_the_version(self):
+        with open(self.path('VERSION'), 'w') as f:
+            f.write('1.3\n')
+        with mock.patch.object(app, '__file__', self.path('notepad.py')):
+            app.show_about()
+            self.assertEqual(self.info.call_args[0][1].splitlines(),
+                             ['Microsoft Windows', 'Version 1.3', '(c) 1983 Microsoft Corporation'])
+            os.remove(self.path('VERSION'))
+            self.assertEqual(app.version(), 'unknown')
+
+    def test_a_copy_of_the_repository_asks_git(self):
+        os.mkdir(self.path('.git'))
+        with mock.patch.object(app, '__file__', self.path('notepad.py')):
+            with mock.patch.object(app.subprocess, 'run') as run:
+                run.return_value.stdout = b'v1.2.5-4-gead76d4\n'
+                self.assertEqual(app.version(), '1.2.5-4-gead76d4')
+                run.side_effect = FileNotFoundError  # git is not installed
+                self.assertEqual(app.version(), 'unknown')
+            self.assertEqual(app.version(), 'unknown')  # not a real repository, so git gives an error
+
+
 if __name__ == '__main__':
     unittest.main()

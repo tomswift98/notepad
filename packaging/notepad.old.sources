@@ -1,0 +1,14 @@
+# Notepad, from https://github.com/tomswift98/notepad
+Types: deb
+URIs: https://github.com/tomswift98/notepad/releases/latest/download/
+Suites: ./
+Signed-By:
+ -----BEGIN PGP PUBLIC KEY BLOCK-----
+ .
+ mDMEaytqVxYJKwYBBAHaRw8BAQdAY1XxKUwzpWhOLnj1TUahhAPpU8jdzKgutOdc
+ 2U6J3Im0EE5vdGVwYWQgcmVsZWFzZXOIkAQTFgoAOBYhBKD5Lg8k3qP769Dxdae6
+ M80wV32NBQJrK2pXAhsDBQsJCAcCBhUKCQgLAgQWAgMBAh4BAheAAAoJEKe6M80w
+ V32N1/4BANFdqkl1eHFeTKH33/44/Uvvuxy0v5Knb+cWF7BVfpRrAPsFvM+HJflq
+ yfL9eRzArSU7VZDVP8/KAAGaXNjeh7VTDQ==
+ =4UEI
+ -----END PGP PUBLIC KEY BLOCK-----

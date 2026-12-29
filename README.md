@@ -18,7 +18,9 @@ Get the latest version from the [Releases page](https://github.com/tomswift98/no
 The programs are not signed. Windows may ask for confirmation: choose More info, then Run anyway. A Mac blocks it the first time: open System Settings, Privacy & Security, then choose Open Anyway.
 
 ### Install and update with apt
-On Debian 12, Ubuntu 22.04, Mint 21, MX Linux 23, or anything newer:
+On Debian 12, Ubuntu 22.04, Mint 21, MX Linux 23, or anything newer, the `.deb` also adds the source for updates, so `sudo apt upgrade` keeps Notepad up to date. To stop that, delete `/etc/apt/sources.list.d/notepad.old.sources`.
+
+Or do it all in the terminal:
 ```bash
 sudo curl -fLo /etc/apt/sources.list.d/notepad.old.sources https://github.com/tomswift98/notepad/releases/latest/download/notepad.old.sources
 sudo apt update
