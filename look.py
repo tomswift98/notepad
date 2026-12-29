@@ -29,7 +29,10 @@ def follow_desktop_scale(window):
         window.tk.call('tk', 'scaling', dots / 72)
         for name in font.names(window):  # they were measured for the old scale
             named = font.nametofont(name, window)
-            named.config(size=named.cget('size'))
+            size = named.cget('size')
+            if size < 0:  # in pixels, as in some copies of Tk, which would never grow
+                size = round(-size * 72 / 96)
+            named.config(size=size)
 
 
 def desktop_dots_per_inch():
