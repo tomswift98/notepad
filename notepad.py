@@ -9,6 +9,7 @@ import os
 import re
 import shutil
 import signal
+import subprocess
 import sys
 import hashlib
 import locale
@@ -1373,7 +1374,7 @@ def open_file(*_):
     if look.is_x11(notepad):
         choice = StringVar(notepad)  # stays empty unless the user chooses an encoding
         path = askopenfilename(parent=notepad.master, defaultextension='.txt', initialdir=notepad.last_folder,
-                               filetypes=[('Text Documents', '*.txt'), ('All Files', '*')],
+                               filetypes=[('Text Documents', '*.txt'), ('All Files', '*')], initialtype=1,
                                encodingvariable=choice)
         encoding = choice.get()
     else:
@@ -1569,14 +1570,18 @@ def ask_save_name():
     if look.is_x11(notepad):
         choice = StringVar(notepad, current)
         path = asksaveasfilename(parent=notepad.master, filetypes=[('Text Documents', '*.txt'), ('All Files', '*')],
-                                 initialdir=os.path.dirname(FILE) or notepad.last_folder,
+                                 initialtype=1, initialdir=os.path.dirname(FILE) or notepad.last_folder,
                                  encodingvariable=choice, **options)
         chosen = choice.get()
     else:
         # The window belongs to the system, where the list of file types is all there is to add to
-        types = {'Text Documents, ' + name: name for name in textfile.CHOICES}
-        choice = StringVar(notepad, 'Text Documents, ' + current)
-        path = asksaveasfilename(filetypes=[(name, '*.txt') for name in types] + [('All Files', '*')],
+        kinds = [('Text Documents', '*.txt'), ('All Files', '*')]
+        if notepad.is_mac:
+            kinds.reverse()  # a Mac insists on .txt for text documents, even after a name like notes.md
+        (kind, pattern), other = kinds
+        types = {'%s, %s' % (kind, name): name for name in textfile.CHOICES}
+        choice = StringVar(notepad, '%s, %s' % (kind, current))
+        path = asksaveasfilename(filetypes=[(name, pattern) for name in types] + [other],
                                  typevariable=choice, **options)
         chosen = types.get(choice.get(), current)
     return path, ENCODING if chosen == current else chosen
@@ -1709,8 +1714,27 @@ def search_with_bing(string):
     webbrowser.open(url, 2)
 
 
+def version():
+    """Return something like '1.2.5'. The packages have it in a file. A copy of the repository asks git."""
+    folder = os.path.dirname(os.path.abspath(__file__))
+    try:
+        with open(os.path.join(folder, 'VERSION'), encoding='ascii') as f:
+            return f.read().strip()
+    except OSError:
+        pass
+    if os.path.exists(os.path.join(folder, '.git')):
+        try:
+            # the last tag, and how many commits came after it, such as v1.2.5-4-gead76d4
+            tag = subprocess.run(['git', '-C', folder, 'describe', '--tags'], stdin=subprocess.DEVNULL,
+                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=2, check=True).stdout
+            return tag.decode('ascii').strip().lstrip('v')
+        except (OSError, ValueError, subprocess.SubprocessError):
+            pass
+    return 'unknown'
+
+
 def show_about():
-    messagebox.showinfo('Notepad', 'Microsoft Windows\n(c) 1983 Microsoft Corporation')
+    messagebox.showinfo('Notepad', 'Microsoft Windows\nVersion %s\n(c) 1983 Microsoft Corporation' % version())
 
 
 def get_digest(data):

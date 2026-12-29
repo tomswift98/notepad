@@ -1,4 +1,5 @@
 """Checks the selection, pasting, the status bar, the Font window, .LOG files and starting up."""
+import json
 import os
 import subprocess
 import sys
@@ -327,6 +328,32 @@ class LayoutTest(EditorTest):
         self.assertEqual(len(shapes), 1)
 
 
+SCALE_SCRIPT = """
+import json, sys, tkinter
+from tkinter import font
+import filewindow, look, notepad, settings
+settings.PATH = sys.argv[1]
+window = tkinter.Tk()
+default = font.nametofont('TkDefaultFont')
+if int(sys.argv[2]):
+    default.config(size=int(sys.argv[2]))
+look.follow_desktop_scale(window)
+notepad.notepad = editor = notepad.Interface(window)
+window.update()
+files = filewindow.FileWindow(window, save=False)
+found = {'width': files.winfo_reqwidth(), 'icon': files.images['folder'].width(), 'row': files.view.row_height,
+         'line': default.metrics('linespace')}
+files.destroy()
+editor.show_find()
+window.update()
+found['too small'] = [(str(widget), widget.winfo_reqwidth(), widget.winfo_width())
+                      for widget in editor.dialog.winfo_children()
+                      if widget.winfo_class() in ('Label', 'Checkbutton', 'Radiobutton')
+                      and widget.winfo_reqwidth() > widget.winfo_width()]
+print(json.dumps(found))
+"""
+
+
 class ScaleTest(EditorTest):
     """On Linux, the desktop says how much to enlarge everything."""
 
@@ -335,33 +362,32 @@ class ScaleTest(EditorTest):
         if not app.look.is_x11(self.window):
             self.skipTest('Windows and Mac see to this themselves')
 
-    def restart(self, dots):
-        self.close_window()
-        self.window = tkinter.Tk()
-        self.window.report_callback_exception = lambda *error: self.callback_errors.append(error[1])
-        with mock.patch.object(app.look, 'desktop_dots_per_inch', return_value=dots):
-            app.look.follow_desktop_scale(self.window)
-        app.notepad = app.Interface(self.window)
-        self.text = app.notepad.text_area
-        self.window.update()
+    def start(self, dots, size=None):
+        """Start Notepad on a desktop with this scale, and return what it looks like.
+
+        It has to be a new program with a real setting, because Tk leaves the size of letters to a library that reads
+        the setting itself, and only once."""
+        with open(self.path('scale'), 'w') as f:
+            f.write('Xft.dpi: %d\n' % dots)
+        env = dict(os.environ, XENVIRONMENT=self.path('scale'), PYTHONPATH=REPO)  # goes before that of the desktop
+        result = subprocess.run([sys.executable, '-c', SCALE_SCRIPT, self.path('settings.json'), str(size or 0)],
+                                env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
+        self.assertEqual(result.returncode, 0, result.stderr.decode(errors='replace'))
+        return json.loads(result.stdout.decode())
 
     def test_everything_grows(self):
         found = {}
         for dots, icon in ((96, 16), (120, 16), (144, 16), (192, 32), (288, 48)):
-            self.restart(dots)
-            window = filewindow.FileWindow(self.window, save=False)
-            self.settle()
-            found[dots] = window.winfo_width()
-            self.assertEqual(window.images['folder'].width(), icon)
-            self.assertGreaterEqual(window.view.row_height, window.view.font.metrics('linespace'))
-            window.destroy()
-            app.notepad.show_find()
-            self.settle()
-            dialog = app.notepad.dialog
-            for widget in dialog.winfo_children():
-                if widget.winfo_class() in ('Label', 'Checkbutton', 'Radiobutton'):
-                    self.assertLessEqual(widget.winfo_reqwidth(), widget.winfo_width(), (dots, str(widget)))
-        self.assertAlmostEqual(found[192] / found[96], 2, delta=0.25)
+            found[dots] = self.start(dots)
+            self.assertEqual(found[dots]['icon'], icon)
+            self.assertGreaterEqual(found[dots]['row'], found[dots]['line'])
+            self.assertEqual(found[dots]['too small'], [], dots)
+        self.assertAlmostEqual(found[192]['width'] / found[96]['width'], 2, delta=0.25)
+
+    def test_fonts_in_pixels_grow_too(self):
+        small, large = (self.start(dots, size=-12) for dots in (96, 192))
+        self.assertAlmostEqual(large['line'] / small['line'], 2, delta=0.2)
+        self.assertEqual(large['too small'], [])
 
     def test_reads_the_scale_of_the_desktop(self):
         with mock.patch.object(app.look.ctypes, 'CDLL') as library:
@@ -374,7 +400,8 @@ class ScaleTest(EditorTest):
 
     def test_nothing_changes_without_a_setting(self):
         before = self.window.winfo_fpixels('1i')
-        self.restart(None)
+        with mock.patch.object(app.look, 'desktop_dots_per_inch', return_value=None):
+            app.look.follow_desktop_scale(self.window)
         self.assertEqual(self.window.winfo_fpixels('1i'), before)
 
 
@@ -524,6 +551,28 @@ class StartTest(EditorTest):
         result = subprocess.run([sys.executable, '-W', 'error', '-c', 'import notepad'], env=env,
                                 cwd=self.folder, stderr=subprocess.PIPE, universal_newlines=True)
         self.assertEqual(result.stderr, '')
+
+
+class AboutTest(EditorTest):
+    def test_about_shows_the_version(self):
+        with open(self.path('VERSION'), 'w') as f:
+            f.write('1.3\n')
+        with mock.patch.object(app, '__file__', self.path('notepad.py')):
+            app.show_about()
+            self.assertEqual(self.info.call_args[0][1].splitlines(),
+                             ['Microsoft Windows', 'Version 1.3', '(c) 1983 Microsoft Corporation'])
+            os.remove(self.path('VERSION'))
+            self.assertEqual(app.version(), 'unknown')
+
+    def test_a_copy_of_the_repository_asks_git(self):
+        os.mkdir(self.path('.git'))
+        with mock.patch.object(app, '__file__', self.path('notepad.py')):
+            with mock.patch.object(app.subprocess, 'run') as run:
+                run.return_value.stdout = b'v1.2.5-4-gead76d4\n'
+                self.assertEqual(app.version(), '1.2.5-4-gead76d4')
+                run.side_effect = FileNotFoundError  # git is not installed
+                self.assertEqual(app.version(), 'unknown')
+            self.assertEqual(app.version(), 'unknown')  # not a real repository, so git gives an error
 
 
 if __name__ == '__main__':

@@ -13,7 +13,10 @@ def files(*names, folder='.'):
     return [(os.path.join(root, folder, name), folder) for name in names]
 
 
-data = files('LICENSE', 'LICENSE-GPL-3.0')
+with open(os.path.join(workpath, 'VERSION'), 'w') as f:
+    f.write(version)  # for the About window
+
+data = files('LICENSE', 'LICENSE-GPL-3.0') + [(os.path.join(workpath, 'VERSION'), '.')]
 data += [(os.path.join(root, 'packaging', name), '.') for name in ('LICENSE-tkdnd', 'LICENSE-libraries')]
 if sys.platform == 'win32':
     data += files('notepad.ico', 'transparent.ico', folder='images')

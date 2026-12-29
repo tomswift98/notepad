@@ -55,10 +55,13 @@ jobs:
           xvfb-run -a timeout 10 notepad.old || [ $? -eq 124 ]
           # the same check as for the program, but with the files of the package
           PYTHONPATH=/usr/share/notepad.old xvfb-run -a python3 packaging/start.py --self-test
+          # it brings the source for updates along, and takes it away again
+          cmp packaging/notepad.old.sources /etc/apt/sources.list.d/notepad.old.sources
+          apt-get purge -y notepad.old
+          test ! -e /etc/apt/sources.list.d/notepad.old.sources
       # The same as on the Releases page, but from a folder, and with a key that is thrown away
       - name: Check that apt can install it by name
         run: |
-          apt-get remove -y notepad.old
           export GNUPGHOME="$(mktemp -d)"
           gpg --batch --passphrase '' --quick-generate-key 'Notepad test' ed25519 sign never
           export APT_SIGNING_KEY="$(gpg --batch --armor --export-secret-keys)"

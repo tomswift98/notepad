@@ -74,18 +74,20 @@ class SaveWindowTest(EditorTest):
     """The list of encodings in the Save As window. The one of Linux is in test_file_window.py."""
 
     def test_file_types_name_the_encodings_outside_linux(self):
-        def choose(**options):
-            self.assertEqual(options['typevariable'].get(), 'Text Documents, ' + textfile.DEFAULT)
-            names = [name for name, _ in options['filetypes']]
-            self.assertEqual(names[:4], ['Text Documents, ' + name for name in textfile.CHOICES])
-            options['typevariable'].set(names[1])
-            return 'a.txt'
+        for system, kind, pattern, last in (('win32', 'Text Documents', '*.txt', ('All Files', '*')),
+                                            ('aqua', 'All Files', '*', ('Text Documents', '*.txt'))):
+            def choose(**options):
+                self.assertEqual(options['typevariable'].get(), '%s, %s' % (kind, textfile.DEFAULT))
+                self.assertEqual(options['filetypes'], [('%s, %s' % (kind, name), pattern)
+                                                        for name in textfile.CHOICES] + [last])
+                options['typevariable'].set(options['filetypes'][1][0])
+                return 'a.txt'
 
-        self.save_dialog.side_effect = choose
-        with mock.patch.object(app.notepad, 'tk') as tk:
-            tk.call.return_value = 'win32'
-            variable = mock.patch.object(app, 'StringVar', lambda master, value: tkinter.StringVar(self.window, value))
-            with variable:
+            self.save_dialog.side_effect = choose
+            with self.subTest(system), mock.patch.object(app.notepad, 'tk') as tk, \
+                    mock.patch.object(app.notepad, 'is_mac', system == 'aqua'), \
+                    mock.patch.object(app, 'StringVar', lambda _, value: tkinter.StringVar(self.window, value)):
+                tk.call.return_value = system
                 self.assertEqual(app.ask_save_name(), ('a.txt', 'Unicode'))
 
 
